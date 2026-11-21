@@ -60,6 +60,11 @@ export const config = {
     /** Shared with lms/backend/.env: signs the one-minute tickets that sign users in to the LMS. */
     ssoSecret: process.env.LMS_SSO_SECRET || '',
   },
+  workProgress: {
+    /** Allowed range for hours_spent in an uploaded Work Progress CSV row. */
+    minHours: Number(process.env.WORK_PROGRESS_MIN_HOURS) || 0,
+    maxHours: Number(process.env.WORK_PROGRESS_MAX_HOURS) || 12,
+  },
   jwt: {
     secret: process.env.JWT_SECRET!,
     /** Lifetime of a normal sign-in token (jsonwebtoken / ms format, e.g. "8h"). */

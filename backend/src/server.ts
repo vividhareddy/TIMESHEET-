@@ -19,6 +19,7 @@ import { organisationRouter } from './routes/organisation.js';
 import { calendarsRouter } from './routes/calendars.js';
 import { projectsRouter } from './routes/projects.js';
 import { lmsRouter } from './routes/lms.js';
+import { workProgressRouter } from './routes/workProgress.js';
 import { LMS_MOUNT, lmsProxy, startLms, stopLms } from './lmsProxy.js';
 
 const PORT = config.port;
@@ -61,6 +62,7 @@ app.use('/api/leave-requests', leaveRouter);
 app.use('/api/overtime-requests', overtimeRouter);
 app.use('/api/reports', reportsRouter);
 app.use('/api/lms', lmsRouter);
+app.use('/api/work-progress', workProgressRouter);
 
 app.use('/api', (_req: Request, res: Response) => {
   res.status(404).json({ message: 'Not found' });
