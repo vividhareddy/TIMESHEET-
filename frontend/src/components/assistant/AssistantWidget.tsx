@@ -441,7 +441,7 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
   function progressMenuStep(): Reply {
     if (role === 'associate')
       return {
-        text: 'I can show your own work progress updates — the task notes your manager uploaded for you.',
+        text: 'I can show the work progress updates you have submitted.',
         options: [
           { id: 'wp-today', label: "Today's updates", icon: ClipboardList, action: { kind: 'progress', query: 'today' } },
           { id: 'wp-week', label: "This week's updates", icon: ClipboardList, action: { kind: 'progress', query: 'this week' } },
@@ -449,7 +449,7 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
         ],
       };
     return {
-      text: "I can summarize your team's work progress updates (uploaded from the Work Progress CSV), or find a specific teammate or project.",
+      text: "I can summarize your team's submitted work progress updates, or find a specific teammate or project.",
       options: [
         { id: 'wp-today', label: "Team's progress today", icon: ClipboardList, action: { kind: 'progress', query: 'today' } },
         { id: 'wp-week', label: "Team's progress this week", icon: ClipboardList, action: { kind: 'progress', query: 'this week' } },

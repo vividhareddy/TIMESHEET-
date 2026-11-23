@@ -24,6 +24,7 @@ interface ProjectLean {
   endDate: string;
   status: ProjectStatus;
   billable: boolean;
+  overtimeAccepted: boolean;
   color: string;
   createdAt: Date;
 }
@@ -40,6 +41,7 @@ const toProject = (d: ProjectLean) => ({
   endDate: d.endDate,
   status: d.status,
   billable: d.billable,
+  overtimeAccepted: d.overtimeAccepted,
   color: d.color,
   createdAt: d.createdAt.toISOString(),
 });
@@ -54,6 +56,7 @@ interface ProjectInput {
   endDate: string;
   status: ProjectStatus;
   billable: boolean;
+  overtimeAccepted: boolean;
   color: string;
 }
 
@@ -70,6 +73,7 @@ async function validateProject(orgId: string, body: unknown): Promise<ProjectInp
     endDate: str(b.endDate),
     status: STATUSES.includes(str(b.status)) ? (str(b.status) as ProjectStatus) : 'active',
     billable: b.billable !== false,
+    overtimeAccepted: b.overtimeAccepted === true,
     color: str(b.color),
   };
 
@@ -157,6 +161,24 @@ projectsRouter.patch('/:id/status', requireRole('admin'), async (req, res) => {
   const doc = await Project.findOneAndUpdate({ organisationId: currentUser(res).organisationId, _id: id }, { $set: { status } }, { returnDocument: 'after' }).lean<ProjectLean>();
   if (!doc) throw new HttpError(404, 'Project not found.');
   res.json(toProject(doc));
+});
+
+/** PATCH /api/projects/:id/overtime-acceptance — admins, or that project's own manager, only this one field. */
+projectsRouter.patch('/:id/overtime-acceptance', async (req, res) => {
+  const user = currentUser(res);
+  const id = assertId(req.params.id, 'Project');
+  const overtimeAccepted = req.body?.overtimeAccepted === true;
+  const existing = await Project.findOne({ organisationId: user.organisationId, _id: id }).select('managerId').lean<{ managerId: string }>();
+  if (!existing) throw new HttpError(404, 'Project not found.');
+  if (user.systemRole !== 'admin' && existing.managerId !== user.id) {
+    throw new HttpError(403, 'Only this project\'s manager or an administrator can change this.');
+  }
+  const doc = await Project.findOneAndUpdate(
+    { organisationId: user.organisationId, _id: id },
+    { $set: { overtimeAccepted } },
+    { returnDocument: 'after' },
+  ).lean<ProjectLean>();
+  res.json(toProject(doc!));
 });
 
 /** DELETE /api/projects/:id */

@@ -13,6 +13,7 @@ export const seedProjects: Project[] = [
     endDate: '2027-03-31',
     status: 'active',
     billable: true,
+    overtimeAccepted: true,
     color: '#3b6db3',
   },
   {
@@ -26,6 +27,7 @@ export const seedProjects: Project[] = [
     endDate: '2026-12-31',
     status: 'active',
     billable: true,
+    overtimeAccepted: true,
     color: '#0f8a7a',
   },
   {
@@ -39,6 +41,7 @@ export const seedProjects: Project[] = [
     endDate: '2027-05-31',
     status: 'active',
     billable: true,
+    overtimeAccepted: false,
     color: '#7a5bb8',
   },
 ];

@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { CheckCircle2, Copy, Info, Lock, RotateCcw, Save, Send, Undo2, XCircle } from 'lucide-react';
+import { Activity, CalendarClock, CheckCircle2, Clock, Copy, Hourglass, Info, Lock, Network, RotateCcw, Save, Send, Target, Undo2, XCircle } from 'lucide-react';
 import type { ISODate, TimesheetEntry } from '@/types';
 import { useAppData } from '@/context/AppDataContext';
 import { useToast } from '@/context/ToastContext';
 import { useCurrentUser, useLookups } from '@/hooks/useLookups';
-import { addDays, currentWeekStart, formatDateTime, formatWeekRange, startOfWeek } from '@/utils/date';
-import { formatHours, sum } from '@/utils/format';
+import { addDays, currentWeekStart, DAY_SHORT, formatDateTime, formatShort, formatWeekRange, startOfWeek } from '@/utils/date';
+import { formatHours, percent, sum } from '@/utils/format';
 import {
   allocationsForWeek,
   computeOvertime,
@@ -16,27 +16,28 @@ import {
   isEntryLocked,
   weekExpectations,
 } from '@/utils/timesheet';
-import { PageHeader, Alert } from '@/components/common/Misc';
+import { PageHeader, Alert, ProgressBar } from '@/components/common/Misc';
 import { Card, CardHeader, CardBody } from '@/components/common/Card';
 import { Button } from '@/components/common/Button';
+import { StatCard } from '@/components/common/StatCard';
 import { StatusBadge } from '@/components/common/Badge';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
-import { Toggle } from '@/components/forms/FormControls';
+import { Select, Toggle } from '@/components/forms/FormControls';
 import { TimesheetGrid } from '@/components/timesheet/TimesheetGrid';
 import { WeekNavigator } from '@/components/timesheet/WeekNavigator';
 import { ApprovalHistory } from '@/components/timesheet/ApprovalHistory';
+import { WeeklyProgressSummary } from '@/components/timesheet/WeeklyProgressSummary';
 
 function sameEntries(a: TimesheetEntry[], b: TimesheetEntry[]) {
   return (
-    JSON.stringify(a.map((e) => [e.projectId, e.hours, e.entryTypes, e.description])) ===
-    JSON.stringify(b.map((e) => [e.projectId, e.hours, e.entryTypes, e.description]))
+    JSON.stringify(a.map((e) => [e.projectId, e.entryTypes, e.tasks])) === JSON.stringify(b.map((e) => [e.projectId, e.entryTypes, e.tasks]))
   );
 }
 
 export function MyTimesheetPage() {
   const user = useCurrentUser();
-  const { timesheets, allocations, leaves, settings, policy, saveTimesheet } = useAppData();
-  const { calendarOf, projectName } = useLookups();
+  const { timesheets, allocations, leaves, projects, settings, policy, saveTimesheet } = useAppData();
+  const { calendarOf, project, projectName } = useLookups();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const weekStart: ISODate = params.get('week') ? startOfWeek(params.get('week')!) : currentWeekStart();
@@ -53,7 +54,7 @@ export function MyTimesheetPage() {
     const saved = timesheet?.entries ?? [];
     const missing = weekAllocs
       .filter((a) => !saved.some((e) => e.projectId === a.projectId))
-      .map<TimesheetEntry>((a) => ({ projectId: a.projectId, hours: Array(7).fill(0), entryTypes: Array(7).fill('regular'), description: '', status: 'draft' }));
+      .map<TimesheetEntry>((a) => ({ projectId: a.projectId, hours: Array(7).fill(0), entryTypes: Array(7).fill('regular'), description: '', tasks: [], status: 'draft' }));
     return [...saved, ...missing];
   }, [timesheet, weekAllocs]);
 
@@ -62,10 +63,13 @@ export function MyTimesheetPage() {
   const [showWeekendToggle, setShowWeekend] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState<'save' | 'submit' | null>(null);
+  /** Day-index -> projectId: which project the employee chose for a day whose overtime spans more than one project. */
+  const [otProjectChoice, setOtProjectChoice] = useState<Record<number, string>>({});
 
   useEffect(() => {
     setEntries(baseline);
     setInvalid(new Set());
+    setOtProjectChoice({});
   }, [baseline]);
 
   const status = deriveTimesheetStatus(timesheet);
@@ -75,7 +79,17 @@ export function MyTimesheetPage() {
   const editable = entries.filter((e) => !isEntryLocked(e.status));
   const allLocked = entries.length > 0 && editable.length === 0;
   const isFuture = weekStart > currentWeekStart();
-  const overtime = computeOvertime(entries, weekStart, calendar, policy);
+  const acceptingProjectIds = useMemo(() => new Set(projects.filter((p) => p.overtimeAccepted).map((p) => p.id)), [projects]);
+  const overtime = computeOvertime(entries, weekStart, calendar, policy, otProjectChoice, acceptingProjectIds);
+  /** Days whose overtime could come from more than one project accepting it — these get a picker. A
+   * project that doesn't accept overtime is never offered as a choice. */
+  const ambiguousOtDays = useMemo(
+    () =>
+      overtime.byDay
+        .map((hours, i) => ({ i, hours, candidates: entries.filter((e) => (e.hours[i] ?? 0) > 0 && acceptingProjectIds.has(e.projectId)) }))
+        .filter((d) => d.hours > 0 && d.candidates.length > 1),
+    [overtime.byDay, entries, acceptingProjectIds],
+  );
   const hasWeekendHours = entries.some((e) => (e.hours[5] ?? 0) + (e.hours[6] ?? 0) > 0);
   const showWeekend = showWeekendToggle || hasWeekendHours;
   const allocated = sum(weekAllocs.map((a) => a.weeklyHours));
@@ -93,12 +107,19 @@ export function MyTimesheetPage() {
       return false;
     }
     if (settings.requireDescription) {
-      const missing = editable.filter((e) => sum(e.hours) > 0 && !e.description.trim()).map((e) => e.projectId);
+      const missing = editable.filter((e) => sum(e.hours) > 0 && e.tasks.length === 0).map((e) => e.projectId);
       if (missing.length) {
         setInvalid(new Set(missing));
-        toast.warning('Work description required', `Add a description for ${missing.map((m) => projectName(m)).join(', ')}.`);
+        toast.warning('At least one task required', `Add at least one task for ${missing.map((m) => projectName(m)).join(', ')}.`);
         return false;
       }
+    }
+    // A project's Overtime Acceptance setting can change after an 'overtime' entry was saved — re-checked
+    // here (and again by the server) so a now-disallowed entry is never silently submitted.
+    const notAccepted = editable.find((e) => e.entryTypes?.some((t, i) => t === 'overtime' && (e.hours[i] ?? 0) > 0) && !project(e.projectId)?.overtimeAccepted);
+    if (notAccepted) {
+      toast.error('Overtime not permitted', `You are not permitted to claim overtime for ${projectName(notAccepted.projectId)}. Please select another work type or contact your Project Manager.`);
+      return false;
     }
     return true;
   };
@@ -106,7 +127,7 @@ export function MyTimesheetPage() {
   const persist = async (submit: boolean) => {
     setBusy(submit ? 'submit' : 'save');
     try {
-      await saveTimesheet(weekStart, entries, submit);
+      await saveTimesheet(weekStart, entries, submit, submit ? otProjectChoice : undefined);
       setConfirm(false);
       toast.success(
         submit ? 'Timesheet submitted' : 'Draft saved',
@@ -127,25 +148,25 @@ export function MyTimesheetPage() {
         const prev = previous.entries.find((p) => p.projectId === r.projectId);
         if (!prev) return r;
         const prevTypes = prev.entryTypes?.length === 7 ? prev.entryTypes : Array(7).fill('regular');
-        // Do not copy hours or entry types into holidays / non-working days.
+        // Do not copy entry types, or tasks, into holidays / non-working days.
         const entryTypes = prevTypes.map((t, i) => (days[i].working ? t : 'regular'));
-        const hours = prev.hours.map((h, i) => {
-          if (!days[i].working) return 0;
-          if (entryTypes[i] === 'half_day') return halfDay; // recomputed for this week's schedule
-          if (entryTypes[i] === 'leave' || entryTypes[i] === 'holiday') return 0;
-          return h;
+        const tasks = prev.tasks.filter((t) => days[t.day]?.working && (entryTypes[t.day] === 'regular' || entryTypes[t.day] === 'overtime')).map((t) => ({ ...t, id: crypto.randomUUID() }));
+        const hours = entryTypes.map((type, i) => {
+          if (type === 'half_day') return halfDay; // recomputed for this week's schedule
+          if (type === 'leave' || type === 'holiday') return 0;
+          return sum(tasks.filter((t) => t.day === i).map((t) => t.hoursSpent));
         });
-        return { ...r, hours, entryTypes, description: r.description || prev.description };
+        return { ...r, hours, entryTypes, tasks };
       }),
     );
-    toast.info('Copied previous week', 'Review the hours and descriptions before saving.');
+    toast.info('Copied previous week', 'Review the tasks before saving.');
   };
 
   return (
     <div>
       <PageHeader
         title="My Timesheet"
-        description="Record actual hours worked on each allocated project. Use 0.5-hour increments."
+        description="Log tasks for each allocated project — hours are calculated automatically from your tasks."
         actions={<WeekNavigator weekStart={weekStart} onChange={setWeek} />}
       />
 
@@ -186,24 +207,29 @@ export function MyTimesheetPage() {
       </div>
 
       {/* Summary */}
-      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        {[
-          { label: 'Status', value: <StatusBadge status={status} /> },
-          { label: 'Weekly target', value: formatHours(user.weeklyCapacity) },
-          { label: 'Expected (after holidays / leave)', value: formatHours(expected) },
-          { label: 'Allocated', value: formatHours(allocated) },
-          { label: 'Entered', value: formatHours(total), tone: total > expected ? 'text-amber-700' : 'text-slate-900' },
-          {
-            label: total > expected ? 'Additional hours' : 'Remaining',
-            value: total > expected ? `+${formatHours(total - expected)}` : formatHours(Math.max(0, expected - total)),
-            tone: total > expected ? 'text-amber-700' : 'text-slate-900',
-          },
-        ].map((s) => (
-          <div key={s.label} className="rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-card">
-            <p className="truncate text-xs text-slate-500" title={s.label}>{s.label}</p>
-            <div className={`mt-1 text-lg font-semibold tabular-nums ${s.tone ?? 'text-slate-900'}`}>{s.value}</div>
-          </div>
-        ))}
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <StatCard label="Status" value={<StatusBadge status={status} />} icon={Activity} tone="slate" />
+        <StatCard label="Weekly target" value={formatHours(user.weeklyCapacity)} icon={Target} tone="slate" />
+        <StatCard label="Expected" value={formatHours(expected)} icon={CalendarClock} tone="blue" hint="After holidays / leave" />
+        <StatCard label="Allocated" value={formatHours(allocated)} icon={Network} tone="violet" />
+        <StatCard label="Entered" value={formatHours(total)} icon={Clock} tone={total > expected ? 'amber' : 'green'} />
+        <StatCard
+          label={total > expected ? 'Additional hours' : 'Remaining'}
+          value={total > expected ? `+${formatHours(total - expected)}` : formatHours(Math.max(0, expected - total))}
+          icon={Hourglass}
+          tone={total > expected ? 'amber' : 'slate'}
+        />
+      </div>
+
+      {/* Compact weekly progress indicator — derived from the same expected/entered figures above. */}
+      <div className="mb-5 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-card">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
+          <span className="font-medium text-slate-700">Weekly progress</span>
+          <span className="text-slate-500">
+            {formatHours(total)} of {formatHours(expected)} expected · <span className="font-semibold text-slate-700">{expected > 0 ? percent(total, expected) : 0}%</span>
+          </span>
+        </div>
+        <ProgressBar value={total} max={Math.max(expected, 1)} tone={total >= expected && expected > 0 ? 'green' : total > expected ? 'amber' : 'blue'} />
       </div>
 
       <Card>
@@ -231,9 +257,9 @@ export function MyTimesheetPage() {
             showWeekend={showWeekend}
             allowWeekendEntry={settings.allowWeekendEntry}
             dailyThreshold={policy.dailyThreshold}
-            increment={settings.hourIncrement}
             halfDayHours={halfDay}
             invalidDescriptions={invalid}
+            overtimeByDay={overtime.byDay}
           />
         ) : (
           <CardBody>
@@ -244,15 +270,46 @@ export function MyTimesheetPage() {
         {overtime.total > 0 && (
           <div className="border-t border-slate-200 px-5 py-3">
             <Alert tone="warning" title={`${formatHours(overtime.total)} additional hours will be flagged for overtime processing`}>
-              Hours above {policy.dailyThreshold}h per day{policy.weekendApplicable ? ', weekend' : ''}
-              {policy.holidayApplicable ? ' and holiday' : ''} hours are sent to the project manager for overtime approval when you submit.
+              <p>
+                Hours above {policy.dailyThreshold}h per day{policy.weekendApplicable ? ', weekend' : ''}
+                {policy.holidayApplicable ? ' and holiday' : ''} hours are sent to the project manager for overtime approval when you submit.
+              </p>
+              {ambiguousOtDays.length > 0 && (
+                <div className="mt-2.5 space-y-2 border-t border-amber-200 pt-2.5">
+                  <p className="text-xs font-medium text-amber-800">
+                    These days have overtime across more than one project — choose which project&rsquo;s manager should review each:
+                  </p>
+                  {ambiguousOtDays.map(({ i, hours, candidates }) => (
+                    <div key={i} className="flex flex-wrap items-center gap-2">
+                      <span className="w-32 shrink-0 text-xs text-amber-900">
+                        {DAY_SHORT[i]} {formatShort(days[i].date)} · +{formatHours(hours)}
+                      </span>
+                      <Select
+                        value={overtime.byDayProject[i] ?? candidates[0]!.projectId}
+                        onChange={(e) => setOtProjectChoice((m) => ({ ...m, [i]: e.target.value }))}
+                        className="h-8 w-auto text-xs"
+                      >
+                        {candidates.map((c) => (
+                          <option key={c.projectId} value={c.projectId}>
+                            {projectName(c.projectId)}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                  ))}
+                </div>
+              )}
             </Alert>
           </div>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/60 px-5 py-3">
           <p className="text-xs text-slate-500">
-            {dirty ? (
+            {invalid.size > 0 ? (
+              <span className="font-medium text-rose-600">
+                {invalid.size} project{invalid.size === 1 ? '' : 's'} need{invalid.size === 1 ? 's' : ''} a work description.
+              </span>
+            ) : dirty ? (
               <span className="font-medium text-amber-700">You have unsaved changes.</span>
             ) : timesheet ? (
               `Last updated ${formatDateTime(timesheet.updatedAt)}`
@@ -274,6 +331,8 @@ export function MyTimesheetPage() {
           </div>
         </div>
       </Card>
+
+      {entries.length > 0 && <WeeklyProgressSummary entries={entries} />}
 
       {timesheet && timesheet.history.length > 0 && (
         <Card className="mt-5">

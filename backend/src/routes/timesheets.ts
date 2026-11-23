@@ -10,6 +10,7 @@
  * Inside a transaction every query carries the session and runs one after another (a session cannot
  * run operations in parallel).
  */
+import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import type { ClientSession } from 'mongoose';
 import { uniqueViolation, withTransaction } from '../mongo.js';
@@ -17,7 +18,7 @@ import { currentUser, requireAuth, requireRole, type AuthUser } from '../auth.js
 import { HttpError, assertId, isISODate, isUuid, str } from '../http.js';
 import {
   fetchTimesheets, isEntryLocked, loadAllocations, loadApprovedLeaves, loadCalendars, loadEmployees, lockDoc,
-  type EntryLean, type Timesheet, type TimesheetEntry, type TimesheetLean, type Tx,
+  type EntryLean, type Timesheet, type TimesheetEntry, type TimesheetLean, type TimesheetTask, type Tx,
 } from '../data.js';
 import { Project } from '../models/project.js';
 import { OvertimeRequestModel } from '../models/requests.js';
@@ -26,10 +27,13 @@ import { canSee, managedProjectIds, visibleEmployeeIds } from '../scope.js';
 import { readPolicy, readSettings, type OvertimePolicy } from './organisation.js';
 import { addDays, currentWeekStart, startOfWeek, sum, weekDates } from '../lib/dates.js';
 import { allocationsForWeek, computeOvertime, dailyTotals, entryTotal, expectedWeekHours, halfDayHours, leaveHours } from '../lib/workCalc.js';
-import { ENTRY_TYPES } from '../models/timesheet.js';
+import { ENTRY_TYPES, TASK_STATUSES } from '../models/timesheet.js';
+import { config } from '../config.js';
 import type { EntryType } from '../data.js';
 
 const MAX_DESCRIPTION = 2000;
+const MAX_TASK_TITLE = 200;
+const MAX_TASK_TEXT = 2000;
 
 function validateHours(hours: unknown, increment: number): number[] {
   if (!Array.isArray(hours) || hours.length !== 7) throw new HttpError(400, 'Each entry needs 7 daily values (Monday–Sunday).');
@@ -51,9 +55,61 @@ function validateEntryTypes(entryTypes: unknown): EntryType[] {
   });
 }
 
+/** Validates one project's tasks for a single save; assigns a fresh id to any task missing one. Each
+ * task's hours reuse the same bounds the standalone Work Progress feature used to enforce. */
+function validateTasks(raw: unknown, requireDescription: boolean): TimesheetTask[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new HttpError(400, 'Tasks must be a list.');
+  const minHours = Math.max(config.workProgress.minHours, 0.01);
+  return raw.map((item) => {
+    const r = (item ?? {}) as Record<string, unknown>;
+    const day = Number(r.day);
+    if (!Number.isInteger(day) || day < 0 || day > 6) throw new HttpError(400, 'Each task needs a valid day (Monday–Sunday).');
+    const title = str(r.title);
+    if (!title) throw new HttpError(400, 'Each task needs a title.');
+    if (title.length > MAX_TASK_TITLE) throw new HttpError(400, `Task titles can be at most ${MAX_TASK_TITLE} characters.`);
+    const description = str(r.description);
+    if (description.length > MAX_TASK_TEXT) throw new HttpError(400, `Task descriptions can be at most ${MAX_TASK_TEXT} characters.`);
+    if (requireDescription && !description) throw new HttpError(400, `Add a description for the task "${title}".`);
+    const hoursSpent = Number(r.hoursSpent);
+    if (!Number.isFinite(hoursSpent) || hoursSpent < minHours || hoursSpent > config.workProgress.maxHours) {
+      throw new HttpError(400, `A task's hours must be between ${minHours} and ${config.workProgress.maxHours}.`);
+    }
+    const status = (TASK_STATUSES as readonly string[]).includes(String(r.status)) ? (r.status as TimesheetTask['status']) : 'not_started';
+    const blockers = str(r.blockers);
+    if (blockers.length > MAX_TASK_TEXT) throw new HttpError(400, 'Blocker details can be at most 2000 characters.');
+    return { id: str(r.id) || randomUUID(), day, title, description, hoursSpent, status, blockers };
+  });
+}
+
+/** The employee's choice of which project should get a day's overtime (day-index -> projectId). A
+ * choice is only honored when that project is actually one of this save's entries with hours > 0 on
+ * that day — anything else (a stale pick after editing hours, a bad key) is silently dropped rather
+ * than rejected, so it can never block a save; `computeOvertime` just falls back to its own default. */
+function parseOvertimeChoice(raw: unknown, entries: TimesheetEntry[]): Record<number, string> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const result: Record<number, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const day = Number(key);
+    if (!Number.isInteger(day) || day < 0 || day > 6) continue;
+    const projectId = str(value);
+    const entry = projectId ? entries.find((e) => e.projectId === projectId) : undefined;
+    if (!entry || (entry.hours[day] ?? 0) <= 0) continue;
+    result[day] = projectId;
+  }
+  return Object.keys(result).length ? result : undefined;
+}
+
 async function projectNames(org: string, tx?: Tx): Promise<Map<string, string>> {
   const docs = await Project.find({ organisationId: org }).select('name').session(tx ?? null).lean<Array<{ _id: string; name: string }>>();
   return new Map(docs.map((p) => [p._id, p.name]));
+}
+
+/** Whether each project currently accepts overtime — checked again on every save, so a project that
+ * stops accepting overtime after an 'overtime' entry was saved is caught before it can be submitted. */
+async function projectOvertimeAcceptance(org: string, tx?: Tx): Promise<Map<string, boolean>> {
+  const docs = await Project.find({ organisationId: org }).select('overtimeAccepted').session(tx ?? null).lean<Array<{ _id: string; overtimeAccepted: boolean }>>();
+  return new Map(docs.map((p) => [p._id, p.overtimeAccepted]));
 }
 
 interface NewEvent {
@@ -74,13 +130,29 @@ async function loadOne(org: string, id: string, tx?: Tx): Promise<Timesheet> {
   return ts;
 }
 
-/** Keeps auto-flagged overtime records in step with the submitted hours (pending records only). */
-async function syncOvertime(session: ClientSession, org: string, ts: Timesheet, policy: OvertimePolicy): Promise<void> {
+/** Project ids (within `projectIds`) that currently accept overtime — a project outside this set can
+ * never receive an auto-flagged OvertimeRequest, regardless of any employee choice. */
+async function loadAcceptingProjectIds(org: string, projectIds: string[], tx?: Tx): Promise<Set<string>> {
+  if (!projectIds.length) return new Set();
+  const docs = await Project.find({ organisationId: org, _id: { $in: projectIds }, overtimeAccepted: true })
+    .select('_id')
+    .session(tx ?? null)
+    .lean<{ _id: string }[]>();
+  return new Set(docs.map((d) => d._id));
+}
+
+/** Keeps auto-flagged overtime records in step with the submitted hours (pending records only).
+ * `overrides` (day-index -> projectId) lets the employee's own choice of which project a day's
+ * overtime belongs to win over the default "most hours that day" attribution — only ever passed in
+ * from the employee's own submit; other callers (e.g. a manager's hour correction) omit it. */
+async function syncOvertime(session: ClientSession, org: string, ts: Timesheet, policy: OvertimePolicy, overrides?: Record<number, string>): Promise<void> {
   if (!policy.enabled || !policy.autoFlag) return;
   const employees = await loadEmployees(org, session);
   const emp = employees.get(ts.employeeId);
   const calendars = await loadCalendars(org, session);
-  const breakdown = computeOvertime(ts.entries.filter((e) => e.status !== 'draft'), ts.weekStart, calendars.get(emp?.calendarId ?? ''), policy);
+  const submitted = ts.entries.filter((e) => e.status !== 'draft');
+  const acceptingProjectIds = await loadAcceptingProjectIds(org, submitted.map((e) => e.projectId), session);
+  const breakdown = computeOvertime(submitted, ts.weekStart, calendars.get(emp?.calendarId ?? ''), policy, overrides, acceptingProjectIds);
   for (const [projectId, hours] of Object.entries(breakdown.byProject)) {
     const existing = await OvertimeRequestModel.findOne({ timesheetId: ts.id, projectId, source: 'timesheet' }).select('status').session(session).lean<{ _id: string; status: string }>();
     if (!existing) {
@@ -134,6 +206,7 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
       const allocations = allocationsForWeek(await loadAllocations(org, { from: weekStart, to: weekEnd, employeeIds: [user.id] }, session), user.id, weekStart);
       const allowed = new Set([...allocations.map((a) => a.projectId), ...existing.entries.map((e) => e.projectId)]);
       const names = await projectNames(org, session);
+      const overtimeAcceptance = await projectOvertimeAcceptance(org, session);
       const calendars = await loadCalendars(org, session);
       const calendar = calendars.get(user.calendarId);
       const leaves = (await loadApprovedLeaves(org, weekStart, weekEnd, session)).filter((l) => l.employeeId === user.id);
@@ -150,13 +223,23 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
         const prev = existing.entries.find((e) => e.projectId === projectId);
         if (prev && isEntryLocked(prev.status)) return prev; // locked entries are never changed by the employee
         const entryTypes = validateEntryTypes(input.entryTypes);
-        const hours = validateHours(input.hours, settings.hourIncrement).map((h, i) => {
+        // Tasks are the sole source of a day's hours; a task on a day that isn't regular/overtime
+        // (e.g. the day was switched to leave after the task was added) is dropped, never rejected.
+        const tasks = validateTasks(input.tasks, submit && settings.requireDescription).filter(
+          (t) => entryTypes[t.day] === 'regular' || entryTypes[t.day] === 'overtime',
+        );
+        const hours = dates.map((_d, i) => {
           if (entryTypes[i] === 'half_day') return halfDay; // server-computed, never trusts the client's value
           if (entryTypes[i] === 'leave' || entryTypes[i] === 'holiday') return 0; // tracked separately; no project hours that day
-          return h;
+          const total = sum(tasks.filter((t) => t.day === i).map((t) => t.hoursSpent));
+          if (total > 24) throw new HttpError(400, 'A day cannot exceed 24 hours in total.');
+          return total;
         });
-        const description = str(input.description);
-        if (description.length > MAX_DESCRIPTION) throw new HttpError(400, `Work descriptions can be at most ${MAX_DESCRIPTION} characters.`);
+        // Project-level overtime acceptance, re-checked on every save (not just once on the frontend) —
+        // it may have changed since an 'overtime' entry was first saved, so this is never trusted as settled.
+        if (entryTypes.some((t, i) => t === 'overtime' && hours[i]! > 0) && !overtimeAcceptance.get(projectId)) {
+          throw new HttpError(400, 'You are not permitted to claim overtime for this project. Please select another work type or contact your Project Manager.');
+        }
         if (!settings.allowWeekendEntry && (hours[5]! > 0 || hours[6]! > 0)) throw new HttpError(400, 'Weekend entries are not allowed by your organisation.');
 
         // Hours only on days covered by an allocation to this project.
@@ -165,8 +248,9 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
           const outside = dates.findIndex((d, i) => hours[i]! > 0 && !ranges.some((a) => a.startDate <= d && a.endDate >= d));
           if (outside >= 0) throw new HttpError(400, `${names.get(projectId) ?? 'This project'}: you are not allocated to it on ${dates[outside]}.`);
         }
-        const { managerComment, originalHours, reviewedBy, reviewedAt } = prev ?? {};
-        return { projectId, hours, entryTypes, description, status: prev?.status ?? 'draft', managerComment, originalHours, reviewedBy, reviewedAt } as TimesheetEntry;
+        // Deprecated: no longer written from the client. Old stored text is carried over untouched.
+        const { managerComment, originalHours, reviewedBy, reviewedAt, description } = prev ?? {};
+        return { projectId, hours, entryTypes, description: description ?? '', tasks, status: prev?.status ?? 'draft', managerComment, originalHours, reviewedBy, reviewedAt } as TimesheetEntry;
       });
       // Locked entries omitted from the payload are preserved.
       for (const prev of existing.entries) if (isEntryLocked(prev.status) && !seen.has(prev.projectId)) entries.push(prev);
@@ -180,21 +264,24 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
       if (halfLeaveDay >= 0) throw new HttpError(400, `You are on approved half-day leave on ${dates[halfLeaveDay]}, so at most ${halfDayCap}h can be recorded that day.`);
 
       const wasSubmitted = existing.entries.some((e) => e.status !== 'draft');
+      const overtimeChoice = parseOvertimeChoice(b.overtimeProjectChoice, entries);
       if (submit) {
         const editable = entries.filter((e) => !isEntryLocked(e.status));
         if (!editable.length) throw new HttpError(409, 'All entries for this week are already submitted.');
         if (sum(editable.map(entryTotal)) <= 0) throw new HttpError(400, 'Enter your project hours before submitting.');
         if (settings.requireDescription) {
-          const missing = editable.find((e) => entryTotal(e) > 0 && !e.description);
+          const missing = editable.find((e) => entryTotal(e) > 0 && e.tasks.length === 0);
           if (missing) {
-            throw new HttpError(400, `Add a work description for ${names.get(missing.projectId) ?? 'a project'} before submitting.`, { [missing.projectId]: 'Description required.' });
+            throw new HttpError(400, `Add at least one task for ${names.get(missing.projectId) ?? 'a project'} before submitting.`, { [missing.projectId]: 'At least one task is required.' });
           }
         }
         for (const e of editable) e.status = 'pending';
 
         // Overtime policy: weekly maximum and (optionally) mandatory pre-approval.
         if (policy.enabled) {
-          const ot = computeOvertime(entries.filter((e) => e.status !== 'draft'), weekStart, calendar, policy);
+          const submittedEntries = entries.filter((e) => e.status !== 'draft');
+          const acceptingProjectIds = await loadAcceptingProjectIds(org, submittedEntries.map((e) => e.projectId), session);
+          const ot = computeOvertime(submittedEntries, weekStart, calendar, policy, overtimeChoice, acceptingProjectIds);
           if (ot.total > policy.maxWeeklyOvertime) {
             throw new HttpError(400, `This week has ${ot.total} h of overtime, above your organisation's weekly maximum of ${policy.maxWeeklyOvertime} h.`);
           }
@@ -225,6 +312,7 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
           entryTypes: e.entryTypes,
           originalHours: prev?.originalHours?.length ? prev.originalHours : undefined,
           description: e.description,
+          tasks: e.tasks,
           status: e.status,
           managerComment: prev?.managerComment ?? null,
           reviewedBy: prev?.reviewedBy ?? null,
@@ -246,7 +334,7 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
       }
 
       const saved = await loadOne(org, tsId, session);
-      if (submit) await syncOvertime(session, org, saved, policy);
+      if (submit) await syncOvertime(session, org, saved, policy, overtimeChoice);
       return saved;
     });
 

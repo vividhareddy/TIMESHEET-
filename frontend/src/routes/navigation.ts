@@ -48,7 +48,6 @@ export const NAVIGATION: Record<Role, NavItem[]> = {
   associate: [
     { label: 'Dashboard', path: '/associate/dashboard', icon: LayoutDashboard },
     { label: 'My Timesheet', path: '/associate/timesheet', icon: Clock, badgeKey: 'returned' },
-    { label: 'My Work Progress', path: '/associate/work-progress', icon: ListTodo },
     { label: 'My Submissions', path: '/associate/submissions', icon: FileClock },
   ],
   manager: [

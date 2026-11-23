@@ -262,6 +262,13 @@ export const coreRoutes = [
     p.status = req.body.status;
     return p;
   }, { roles: ['admin'] }),
+  route('PATCH', '/projects/:id/overtime-acceptance', (req) => {
+    const p = db().projects.find((x) => x.id === req.params.id);
+    if (!p) throw notFound('Project');
+    if (!canManageProject(req.user!, p.id)) throw forbidden("Only this project's manager or an administrator can change this.");
+    p.overtimeAccepted = req.body.overtimeAccepted === true;
+    return p;
+  }),
 
   // --------------------------------------------------------- allocations
   route('GET', '/allocations', (req) => {

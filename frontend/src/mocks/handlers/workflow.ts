@@ -1,5 +1,5 @@
 /** Timesheet, approval, leave and overtime workflows — the rules the Express backend must enforce. */
-import type { ApprovalEvent, Employee, EntryType, LeaveRequest, OvertimeRequest, Timesheet, TimesheetEntry } from '@/types';
+import type { ApprovalEvent, Employee, EntryType, LeaveRequest, OvertimeRequest, Timesheet, TimesheetEntry, TimesheetTask } from '@/types';
 import type { ApprovalItem, LeaveApplyRequest, ModifyHoursRequest, OvertimeCreateRequest, ReviewRequest, SaveTimesheetRequest, TeamAvailability } from '@/types/api';
 import { currentWeekStart, startOfWeek } from '@/utils/date';
 import { sum } from '@/utils/format';
@@ -26,7 +26,9 @@ function syncOvertime(ts: Timesheet): void {
   const { policy } = db();
   if (!policy.enabled || !policy.autoFlag) return;
   const emp = employeeOf(ts.employeeId);
-  const breakdown = computeOvertime(ts.entries.filter((e) => e.status !== 'draft'), ts.weekStart, calendarOf(emp), policy);
+  const submitted = ts.entries.filter((e) => e.status !== 'draft');
+  const acceptingProjectIds = new Set(db().projects.filter((p) => p.overtimeAccepted).map((p) => p.id));
+  const breakdown = computeOvertime(submitted, ts.weekStart, calendarOf(emp), policy, undefined, acceptingProjectIds);
   for (const [projectId, hours] of Object.entries(breakdown.byProject)) {
     const existing = db().overtime.find((o) => o.timesheetId === ts.id && o.projectId === projectId && o.source === 'timesheet');
     if (existing) {
@@ -62,6 +64,9 @@ function validateHours(hours: unknown, increment: number): number[] {
 }
 
 const ENTRY_TYPES: EntryType[] = ['regular', 'half_day', 'overtime', 'leave', 'holiday'];
+const TASK_STATUSES: TimesheetTask['status'][] = ['not_started', 'in_progress', 'completed', 'blocked'];
+const MIN_TASK_HOURS = 0.01;
+const MAX_TASK_HOURS = 12;
 
 /** Defaults to 7 days of 'regular' when omitted, so older clients keep working unchanged. */
 function validateEntryTypes(entryTypes: unknown): EntryType[] {
@@ -70,6 +75,33 @@ function validateEntryTypes(entryTypes: unknown): EntryType[] {
   return entryTypes.map((t) => {
     if (!ENTRY_TYPES.includes(t)) throw badRequest(`Unknown entry type "${t}".`);
     return t as EntryType;
+  });
+}
+
+/** Mirrors routes/timesheets.ts's validateTasks: tasks are the sole source of a day's hours. */
+function validateTasks(raw: unknown): TimesheetTask[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw badRequest('Tasks must be a list.');
+  return raw.map((item) => {
+    const r = (item ?? {}) as Record<string, unknown>;
+    const day = Number(r.day);
+    if (!Number.isInteger(day) || day < 0 || day > 6) throw badRequest('Each task needs a valid day (Monday–Sunday).');
+    const title = String(r.title ?? '').trim();
+    if (!title) throw badRequest('Each task needs a title.');
+    const hoursSpent = Number(r.hoursSpent);
+    if (!Number.isFinite(hoursSpent) || hoursSpent < MIN_TASK_HOURS || hoursSpent > MAX_TASK_HOURS) {
+      throw badRequest(`A task's hours must be between ${MIN_TASK_HOURS} and ${MAX_TASK_HOURS}.`);
+    }
+    const status = TASK_STATUSES.includes(r.status as TimesheetTask['status']) ? (r.status as TimesheetTask['status']) : 'not_started';
+    return {
+      id: String(r.id ?? '') || crypto.randomUUID(),
+      day,
+      title,
+      description: String(r.description ?? '').trim(),
+      hoursSpent,
+      status,
+      blockers: String(r.blockers ?? '').trim(),
+    };
   });
 }
 
@@ -92,13 +124,16 @@ function saveOwnTimesheet(user: Employee, body: SaveTimesheetRequest, submit: bo
     const prev = existing?.entries.find((e) => e.projectId === input.projectId);
     if (prev && isEntryLocked(prev.status)) return prev; // locked entries are never changed by the employee
     const entryTypes = validateEntryTypes(input.entryTypes);
-    const hours = validateHours(input.hours, settings.hourIncrement).map((h, i) => {
-      if (entryTypes[i] === 'half_day') return halfDay; // server-computed, never trusts the client's value
-      if (entryTypes[i] === 'leave' || entryTypes[i] === 'holiday') return 0; // tracked separately; no project hours that day
-      return h;
+    // Tasks only exist on regular/overtime days — switching a day away drops that day's tasks.
+    const tasks = validateTasks(input.tasks).filter((t) => entryTypes[t.day] === 'regular' || entryTypes[t.day] === 'overtime');
+    const hours = entryTypes.map((type, i) => {
+      if (type === 'half_day') return halfDay; // server-computed, never trusts the client's value
+      if (type === 'leave' || type === 'holiday') return 0; // tracked separately; no project hours that day
+      return sum(tasks.filter((t) => t.day === i).map((t) => t.hoursSpent));
     });
     if (!settings.allowWeekendEntry && hours[5] + hours[6] > 0) throw badRequest('Weekend entries are not allowed by your organisation.');
-    return { ...prev, projectId: input.projectId, hours, entryTypes, description: String(input.description ?? '').trim(), status: prev?.status ?? 'draft' };
+    // Deprecated: no longer written from the client. Old stored text is carried over untouched.
+    return { ...prev, projectId: input.projectId, hours, entryTypes, tasks, description: prev?.description ?? '', status: prev?.status ?? 'draft' };
   });
   // Locked entries omitted from the payload are preserved.
   for (const prev of existing?.entries ?? []) if (isEntryLocked(prev.status) && !entries.some((e) => e.projectId === prev.projectId)) entries.push(prev);
@@ -112,10 +147,10 @@ function saveOwnTimesheet(user: Employee, body: SaveTimesheetRequest, submit: bo
     if (!editable.length) throw conflict('All entries for this week are already submitted.');
     if (sum(editable.map(entryTotal)) <= 0) throw badRequest('Enter your project hours before submitting.');
     if (settings.requireDescription) {
-      const missing = editable.find((e) => entryTotal(e) > 0 && !e.description);
+      const missing = editable.find((e) => entryTotal(e) > 0 && e.tasks.length === 0);
       if (missing) {
         const name = db().projects.find((p) => p.id === missing.projectId)?.name ?? 'a project';
-        throw badRequest(`Add a work description for ${name} before submitting.`, { [missing.projectId]: 'Description required.' });
+        throw badRequest(`Add at least one task for ${name} before submitting.`, { [missing.projectId]: 'At least one task is required.' });
       }
     }
     for (const e of editable) {
@@ -377,6 +412,9 @@ export const workflowRoutes = [
     const weekStart = startOfWeek(body.date);
     if (!allocationsForWeek(db().allocations, req.user!.id, weekStart).some((a) => a.projectId === body.projectId)) {
       throw badRequest('You are not allocated to this project in that week.', { projectId: 'Select a project you are allocated to.' });
+    }
+    if (!db().projects.find((p) => p.id === body.projectId)?.overtimeAccepted) {
+      throw badRequest('This project does not accept overtime requests.', { projectId: 'This project does not accept overtime requests.' });
     }
     const max = db().policy.maxWeeklyOvertime;
     if (!(body.hours >= 0.5 && body.hours <= max) || (body.hours * 2) % 1 !== 0) throw badRequest(`Enter between 0.5 and ${max} hours in 0.5-hour increments.`, { hours: 'Invalid hours.' });

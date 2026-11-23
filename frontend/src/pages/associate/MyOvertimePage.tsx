@@ -21,7 +21,10 @@ export function MyOvertimePage() {
   const mine = overtime.filter((o) => o.employeeId === user.id);
   const [date, setDate] = useState(addDays(todayISO(), 1));
   const allocs = allocationsForWeek(allocations, user.id, startOfWeek(date));
-  const [projectId, setProjectId] = useState(allocs[0]?.projectId ?? '');
+  // Only projects that accept overtime can actually be requested — a project can opt out regardless of the org policy.
+  const acceptingAllocs = allocs.filter((a) => project(a.projectId)?.overtimeAccepted);
+  const excludedAllocs = allocs.filter((a) => !project(a.projectId)?.overtimeAccepted);
+  const [projectId, setProjectId] = useState(acceptingAllocs[0]?.projectId ?? '');
   const [hours, setHours] = useState(2);
   const [reason, setReason] = useState('');
   const [touched, setTouched] = useState(false);
@@ -29,7 +32,7 @@ export function MyOvertimePage() {
   const holiday = findHoliday(cal, date);
 
   const errors = {
-    project: !allocs.some((a) => a.projectId === projectId) ? 'Select a project you are allocated to in that week.' : undefined,
+    project: !acceptingAllocs.some((a) => a.projectId === projectId) ? 'Select a project you are allocated to that accepts overtime.' : undefined,
     hours: !(hours >= 0.5 && hours <= policy.maxWeeklyOvertime) ? `Enter between 0.5 and ${policy.maxWeeklyOvertime} hours.` : (hours * 2) % 1 !== 0 ? 'Use 0.5-hour increments.' : undefined,
     reason: !reason.trim() ? 'A business reason is required.' : undefined,
   };
@@ -68,17 +71,23 @@ export function MyOvertimePage() {
                 value={date}
                 onChange={(e) => {
                   setDate(e.target.value);
-                  const next = allocationsForWeek(allocations, user.id, startOfWeek(e.target.value));
+                  const next = allocationsForWeek(allocations, user.id, startOfWeek(e.target.value)).filter((a) => project(a.projectId)?.overtimeAccepted);
                   if (!next.some((a) => a.projectId === projectId)) setProjectId(next[0]?.projectId ?? '');
                 }}
               />
             </Field>
             <Field label="Project" required error={touched ? errors.project : undefined}>
               <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-                {allocs.length === 0 && <option value="">No allocations this week</option>}
-                {allocs.map((a) => <option key={a.projectId} value={a.projectId}>{project(a.projectId)?.name}</option>)}
+                {acceptingAllocs.length === 0 && <option value="">No projects accept overtime this week</option>}
+                {acceptingAllocs.map((a) => <option key={a.projectId} value={a.projectId}>{project(a.projectId)?.name}</option>)}
               </Select>
             </Field>
+            {excludedAllocs.length > 0 && (
+              <Alert tone="info">
+                {excludedAllocs.map((a) => project(a.projectId)?.name).join(', ')} {excludedAllocs.length === 1 ? "doesn't" : "don't"} accept overtime requests, so{' '}
+                {excludedAllocs.length === 1 ? "it isn't" : "they aren't"} listed here.
+              </Alert>
+            )}
             <Field label="Additional hours" required error={touched ? errors.hours : undefined}>
               <Input type="number" min={0.5} step={0.5} max={policy.maxWeeklyOvertime} value={hours} onChange={(e) => setHours(Number(e.target.value))} />
             </Field>

@@ -36,7 +36,7 @@ export function ProjectsPage() {
 
   const table = useTableState(projects, {
     searchText: (p) => `${p.name} ${p.client} ${p.code} ${employeeName(p.managerId)}`,
-    accessors: { name: (p) => p.name, start: (p) => p.startDate, end: (p) => p.endDate, status: (p) => p.status },
+    accessors: { name: (p) => p.name, start: (p) => p.startDate, end: (p) => p.endDate, status: (p) => p.status, overtime: (p) => (p.overtimeAccepted ? 1 : 0) },
   });
 
   const actions = (p: Project) => (
@@ -55,6 +55,7 @@ export function ProjectsPage() {
     { key: 'team', header: 'Resources', align: 'right', render: (p) => stats(p).people },
     { key: 'hours', header: 'Weekly hours', align: 'right', render: (p) => formatHours(stats(p).hours) },
     { key: 'status', header: 'Status', sortable: true, render: (p) => <StatusBadge status={p.status} /> },
+    { key: 'overtime', header: 'Overtime', sortable: true, render: (p) => (p.overtimeAccepted ? <Badge tone="green">Accepted</Badge> : <Badge>Not Accepted</Badge>) },
     { key: 'actions', header: <span className="sr-only">Actions</span>, align: 'right', render: actions },
   ];
 
@@ -96,7 +97,10 @@ export function ProjectsPage() {
                     </div>
                     <div className="mt-4 flex items-center justify-between gap-2 text-sm">
                       <PersonCell name={employeeName(p.managerId)} sub="Project manager" />
-                      {p.billable ? <Badge tone="green">Billable</Badge> : <Badge>Non-billable</Badge>}
+                      <div className="flex flex-wrap justify-end gap-1.5">
+                        {p.billable ? <Badge tone="green">Billable</Badge> : <Badge>Non-billable</Badge>}
+                        {p.overtimeAccepted ? <Badge tone="green">Overtime accepted</Badge> : <Badge>Overtime not accepted</Badge>}
+                      </div>
                     </div>
                     <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-500">
                       <span>{formatDate(p.startDate)} → {formatDate(p.endDate)}</span>

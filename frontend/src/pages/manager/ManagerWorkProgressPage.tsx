@@ -6,7 +6,7 @@ export function ManagerWorkProgressPage() {
   const projects = useManagedProjects();
   return (
     <div>
-      <PageHeader title="Work Progress" description="Upload and review your team's daily task updates." />
+      <PageHeader title="Work Progress" description="Review your team's daily task updates, recorded from their timesheets." />
       <WorkProgressView projectIds={projects.map((p) => p.id)} />
     </div>
   );

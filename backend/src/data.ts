@@ -205,12 +205,26 @@ export type EntryStatus = 'draft' | 'pending' | 'approved' | 'rejected' | 'retur
 
 export type EntryType = 'regular' | 'half_day' | 'overtime' | 'leave' | 'holiday';
 
+export type TaskStatus = 'not_started' | 'in_progress' | 'completed' | 'blocked';
+
+/** One task/activity logged against a project on one specific day (0 = Monday .. 6 = Sunday). */
+export interface TimesheetTask {
+  id: string;
+  day: number;
+  title: string;
+  description: string;
+  hoursSpent: number;
+  status: TaskStatus;
+  blockers: string;
+}
+
 export interface TimesheetEntry {
   projectId: string;
   hours: number[];
   /** Per-day label (Monday..Sunday), independent of the approval `status` below. */
   entryTypes: EntryType[];
   description: string;
+  tasks: TimesheetTask[];
   status: EntryStatus;
   managerComment?: string;
   originalHours?: number[];
@@ -244,6 +258,7 @@ export interface EntryLean {
   entryTypes?: EntryType[] | null;
   originalHours?: number[] | null;
   description?: string;
+  tasks?: TimesheetTask[] | null;
   status: EntryStatus;
   managerComment?: string | null;
   reviewedBy?: string | null;
@@ -277,6 +292,7 @@ export const toEntry = (e: EntryLean): TimesheetEntry =>
     hours: e.hours,
     entryTypes: e.entryTypes?.length === 7 ? e.entryTypes : Array(7).fill('regular'),
     description: e.description ?? '',
+    tasks: e.tasks ?? [],
     status: e.status,
     managerComment: e.managerComment,
     originalHours: e.originalHours?.length ? e.originalHours : undefined,

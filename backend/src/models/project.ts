@@ -29,6 +29,9 @@ const projectSchema = new Schema(
     endDate: { ...isoDate(), validate: [isoDate().validate, endNotBeforeStart] },
     status: { type: String, required: true, enum: PROJECT_STATUSES, default: 'active' },
     billable: { type: Boolean, required: true, default: true },
+    // Per-project switch: whether this project accepts overtime at all. Defaults false so an existing
+    // project never starts accepting overtime just because this field was added.
+    overtimeAccepted: { type: Boolean, required: true, default: false },
     color: { type: String, required: true, match: [/^#[0-9a-f]{6}$/i, 'color must be a hex colour like #1a2b3c.'] },
   },
   { collection: 'projects', timestamps: true },
@@ -39,7 +42,7 @@ projectSchema.index({ managerId: 1 }, { name: 'projects_manager_idx' });
 
 export type ProjectDoc = InferSchemaType<typeof projectSchema>;
 export const Project = model('Project', projectSchema);
-export const projectValidator = jsonSchema(['organisationId', 'code', 'name', 'client', 'managerId', 'startDate', 'endDate', 'status', 'billable', 'color'], {
+export const projectValidator = jsonSchema(['organisationId', 'code', 'name', 'client', 'managerId', 'startDate', 'endDate', 'status', 'billable', 'overtimeAccepted', 'color'], {
   organisationId: js.string,
   code: { bsonType: 'string', minLength: 1, maxLength: 20 },
   name: { bsonType: 'string', minLength: 1, maxLength: 150 },
@@ -50,6 +53,7 @@ export const projectValidator = jsonSchema(['organisationId', 'code', 'name', 'c
   endDate: js.isoDate,
   status: js.enum(PROJECT_STATUSES),
   billable: js.bool,
+  overtimeAccepted: js.bool,
   color: { bsonType: 'string', pattern: '^#[0-9a-fA-F]{6}$' },
 });
 

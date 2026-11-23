@@ -16,4 +16,7 @@ export const projectService = {
   /** PATCH /projects/:id/status */
   setStatus: (id: string, status: ProjectStatus) =>
     unwrap(apiClient.patch<Project>(`/projects/${id}/status`, { status } satisfies ProjectStatusRequest)),
+  /** PATCH /projects/:id/overtime-acceptance — admins, or that project's own manager. */
+  setOvertimeAcceptance: (id: string, overtimeAccepted: boolean) =>
+    unwrap(apiClient.patch<Project>(`/projects/${id}/overtime-acceptance`, { overtimeAccepted })),
 };

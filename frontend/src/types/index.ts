@@ -43,6 +43,8 @@ export interface Project {
   endDate: ISODate;
   status: ProjectStatus;
   billable: boolean;
+  /** Whether this project accepts overtime at all — independent of the organisation's overtime policy. */
+  overtimeAccepted: boolean;
   color: string;
   /** When the project was created (set by the server). */
   createdAt?: string;
@@ -74,13 +76,27 @@ export type TimesheetStatus =
   | 'returned'
   | 'rejected';
 
+/** One task/activity logged against a project on one specific day (0 = Monday .. 6 = Sunday). Tasks are
+ * the sole source of a day's hours and of progress reporting — there is no separate description field. */
+export interface TimesheetTask {
+  id: string;
+  day: number;
+  title: string;
+  description: string;
+  hoursSpent: number;
+  status: WorkStatus;
+  blockers: string;
+}
+
 export interface TimesheetEntry {
   projectId: string;
-  /** Hours for Monday..Sunday (index 0 = Monday). */
+  /** Hours for Monday..Sunday (index 0 = Monday); derived as the sum of that day's tasks. */
   hours: number[];
   /** Per-day label (regular/half_day/overtime/leave), Monday..Sunday. */
   entryTypes: EntryType[];
+  /** Deprecated: superseded by `tasks`. */
   description: string;
+  tasks: TimesheetTask[];
   status: EntryStatus;
   managerComment?: string;
   /** Hours as submitted by the employee, kept when a manager modifies them. */
@@ -248,7 +264,7 @@ export interface ReferenceData {
 /** Status of one reported task update. Separate from TimesheetStatus — never feeds into timesheet totals. */
 export type WorkStatus = 'not_started' | 'in_progress' | 'completed' | 'blocked';
 
-/** One employee's reported task update for one project on one date, uploaded by a manager/admin via CSV. */
+/** One employee's reported task update for one project on one date, entered by the employee themself. */
 export interface WorkProgressRecord {
   id: string;
   employeeId: string;
@@ -261,9 +277,6 @@ export interface WorkProgressRecord {
   hoursSpent: number;
   workStatus: WorkStatus;
   blockers: string | null;
-  nextDayPlan: string | null;
-  uploadedBy: string;
-  uploadBatchId: string;
   createdAt: string;
 }
 

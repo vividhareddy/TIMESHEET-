@@ -3,7 +3,6 @@ import { MessageSquare } from 'lucide-react';
 import type { Timesheet } from '@/types';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/Badge';
-import { ProjectDot } from '@/components/common/Misc';
 import { useAppData } from '@/context/AppDataContext';
 import { useLookups } from '@/hooks/useLookups';
 import { formatWeekRange } from '@/utils/date';
@@ -11,6 +10,7 @@ import { formatHours } from '@/utils/format';
 import { allocationsForWeek, deriveTimesheetStatus, expectedWeekHours, timesheetTotal } from '@/utils/timesheet';
 import { HoursTable } from './HoursTable';
 import { ApprovalHistory } from './ApprovalHistory';
+import { TaskSummaryList, type TaskSummaryRow } from './TaskSummaryList';
 
 interface Props {
   timesheet: Timesheet | null;
@@ -27,6 +27,19 @@ export function TimesheetDetailModal({ timesheet, onClose, actions }: Props) {
   const expected = emp ? expectedWeekHours(emp, cal, leaves, timesheet.weekStart) : 0;
   const total = timesheetTotal(timesheet);
   const allocs = allocationsForWeek(allocations, timesheet.employeeId, timesheet.weekStart);
+  const taskRows: TaskSummaryRow[] = timesheet.entries.flatMap((e) => {
+    const p = project(e.projectId);
+    return e.tasks.map((t) => ({
+      id: t.id,
+      projectName: p?.name ?? e.projectId,
+      projectColor: p?.color,
+      taskTitle: t.title,
+      description: t.description,
+      hoursSpent: t.hoursSpent,
+      status: t.status,
+      blockers: t.blockers,
+    }));
+  });
 
   return (
     <Modal
@@ -57,21 +70,19 @@ export function TimesheetDetailModal({ timesheet, onClose, actions }: Props) {
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <div>
-          <h4 className="mb-3 text-sm font-semibold text-slate-800">Work descriptions & comments</h4>
-          <div className="space-y-3">
-            {timesheet.entries.map((e) => (
-              <div key={e.projectId} className="rounded-md border border-slate-200 p-3">
-                <p className="flex items-center gap-2 text-sm font-medium text-slate-800">
-                  <ProjectDot color={project(e.projectId)?.color ?? '#94a3b8'} /> {project(e.projectId)?.name}
+          <h4 className="mb-3 text-sm font-semibold text-slate-800">Tasks & comments</h4>
+          <TaskSummaryList rows={taskRows} emptyMessage="No tasks recorded for this week." />
+          <div className="mt-3 space-y-2">
+            {timesheet.entries
+              .filter((e) => e.managerComment)
+              .map((e) => (
+                <p key={e.projectId} className="flex gap-2 rounded bg-slate-50 px-2.5 py-2 text-xs text-slate-600">
+                  <MessageSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <span>
+                    <span className="font-medium text-slate-700">{project(e.projectId)?.name}:</span> {e.managerComment}
+                  </span>
                 </p>
-                <p className="mt-1 text-sm text-slate-600">{e.description || <span className="italic text-slate-400">No description provided.</span>}</p>
-                {e.managerComment && (
-                  <p className="mt-2 flex gap-2 rounded bg-slate-50 px-2.5 py-2 text-xs text-slate-600">
-                    <MessageSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" /> {e.managerComment}
-                  </p>
-                )}
-              </div>
-            ))}
+              ))}
           </div>
         </div>
         <div>

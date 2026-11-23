@@ -19,6 +19,7 @@ import type {
   Role,
   TimesheetEntry,
   TimesheetStatus,
+  TimesheetTask,
   WorkCalendar,
   WorkStatus,
 } from './index';
@@ -106,15 +107,19 @@ export interface TimesheetQuery {
 
 export interface TimesheetEntryInput {
   projectId: string;
+  /** Derived server-side from `tasks`; sent only as a display preview and otherwise ignored. */
   hours: number[];
   /** Defaults to 7 days of 'regular' when omitted. */
   entryTypes?: EntryType[];
-  description: string;
+  tasks: TimesheetTask[];
 }
 
 export interface SaveTimesheetRequest {
   weekStart: ISODate;
   entries: TimesheetEntryInput[];
+  /** Day-index (0-6) -> projectId: which project's manager should review that day's overtime, when more
+   * than one project has hours that day. Only acted on at submit time; harmless to omit otherwise. */
+  overtimeProjectChoice?: Record<number, string>;
 }
 
 // --------------------------------------------------------------- approvals
@@ -346,58 +351,6 @@ export interface WorkProgressQuery {
   status?: WorkStatus;
 }
 
-/** One parsed CSV row, as returned by the upload-preview and batch-detail endpoints. */
-export interface WorkProgressRow {
-  rowNumber: number;
-  status: 'valid' | 'invalid';
-  employeeId: string;
-  employeeName: string;
-  projectCode: string;
-  workDate: string;
-  taskTitle: string;
-  workDescription: string;
-  hoursSpent: string;
-  workStatus: string;
-  blockers: string;
-  nextDayPlan: string;
-  /** Empty when status is 'valid'. */
-  errors: string[];
-}
-
-/** POST /work-progress/upload response — nothing is imported yet. */
-export interface WorkProgressUploadPreview {
-  batchId: string;
-  fileName: string;
-  totalRows: number;
-  validRows: number;
-  invalidRows: number;
-  rows: WorkProgressRow[];
-}
-
-/** POST /work-progress/batches/:id/confirm response. */
-export interface WorkProgressConfirmResponse {
-  batchId: string;
-  imported: number;
-  failed: number;
-  skipped: number;
-  status: string;
-}
-
-/** GET /work-progress/batches list item. */
-export interface WorkProgressBatchListItem {
-  id: string;
-  fileName: string;
-  uploadedBy: string;
-  uploadedByName: string;
-  uploadedAt: string;
-  totalRows: number;
-  validRows: number;
-  invalidRows: number;
-  importedRows: number;
-  failedRows: number;
-  status: string;
-}
-
 /** GET /work-progress/summary — the dashboard's summary-card figures for the current filters/scope. */
 export interface WorkProgressSummary {
   teamMembers: number;
@@ -415,11 +368,11 @@ export interface WorkProgressEmployeeRow {
   projectId: string;
   projectName: string;
   taskTitle: string;
+  workDescription: string;
   workDate: ISODate;
   hoursSpent: number;
   workStatus: WorkStatus;
   blockers: string | null;
-  nextDayPlan: string | null;
 }
 
 /** Project-wise aggregate (GET /work-progress/project/:id, or computed client-side from team rows). */

@@ -61,7 +61,7 @@ export const config = {
     ssoSecret: process.env.LMS_SSO_SECRET || '',
   },
   workProgress: {
-    /** Allowed range for hours_spent in an uploaded Work Progress CSV row. */
+    /** Allowed range for a timesheet task's hoursSpent (see routes/timesheets.ts's validateTasks). */
     minHours: Number(process.env.WORK_PROGRESS_MIN_HOURS) || 0,
     maxHours: Number(process.env.WORK_PROGRESS_MAX_HOURS) || 12,
   },

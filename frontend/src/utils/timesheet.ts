@@ -149,29 +149,45 @@ export interface OvertimeBreakdown {
   total: number;
   byDay: number[];
   byProject: Record<string, number>;
+  /** Which project each day's overtime is attributed to (by override, or by default) — undefined on days with no overtime. */
+  byDayProject: Array<string | undefined>;
 }
 
 /**
  * Overtime = hours above the daily threshold on working days,
  * plus (if the policy applies) all hours on weekends / holidays,
  * topped up by any weekly excess beyond the weekly threshold.
- * Each overtime hour is attributed to the project with the most hours that day.
+ * Each day's overtime is attributed to the project with the most hours that day, unless `overrides`
+ * names a different project with hours > 0 that day — that is the employee's own choice, honored as-is.
+ * The weekly-excess top-up is always attributed automatically to the busiest project; it is not choosable.
+ * When `acceptingProjectIds` is given, a project outside it can never receive overtime (default pick,
+ * override, or weekly-excess top-up alike) — if no eligible project is left for a day, that day's excess
+ * hours still count toward `total`/`byDay`, they just are not attributed to any project.
  */
 export function computeOvertime(
   entries: TimesheetEntry[],
   weekStart: ISODate,
   calendar: WorkCalendar | undefined,
   policy: OvertimePolicy,
+  overrides?: Record<number, string>,
+  acceptingProjectIds?: Set<string>,
 ): OvertimeBreakdown {
   const byDay = Array(7).fill(0) as number[];
+  const byDayProject = Array(7).fill(undefined) as Array<string | undefined>;
   const byProject: Record<string, number> = {};
-  if (!policy.enabled) return { total: 0, byDay, byProject };
+  if (!policy.enabled) return { total: 0, byDay, byProject, byDayProject };
 
+  const accepts = (projectId: string) => !acceptingProjectIds || acceptingProjectIds.has(projectId);
   const dates = weekDates(weekStart);
   const totals = dailyTotals(entries);
   const topProject = (dayIndex: number): string | undefined => {
+    const forced = overrides?.[dayIndex];
+    if (forced && accepts(forced) && entries.some((e) => e.projectId === forced && (e.hours[dayIndex] ?? 0) > 0)) return forced;
     let best: TimesheetEntry | undefined;
-    for (const e of entries) if (!best || (e.hours[dayIndex] ?? 0) > (best.hours[dayIndex] ?? 0)) best = e;
+    for (const e of entries) {
+      if (!accepts(e.projectId)) continue;
+      if (!best || (e.hours[dayIndex] ?? 0) > (best.hours[dayIndex] ?? 0)) best = e;
+    }
     return best?.projectId;
   };
 
@@ -185,6 +201,7 @@ export function computeOvertime(
     if (ot > 0) {
       byDay[i] = ot;
       const pid = topProject(i);
+      byDayProject[i] = pid;
       if (pid) byProject[pid] = (byProject[pid] ?? 0) + ot;
     }
   });
@@ -193,9 +210,9 @@ export function computeOvertime(
   const weeklyExcess = Math.max(0, sum(totals) - policy.weeklyThreshold);
   if (weeklyExcess > total) {
     const extra = weeklyExcess - total;
-    const busiest = [...entries].sort((a, b) => entryTotal(b) - entryTotal(a))[0];
+    const busiest = [...entries].filter((e) => accepts(e.projectId)).sort((a, b) => entryTotal(b) - entryTotal(a))[0];
     if (busiest) byProject[busiest.projectId] = (byProject[busiest.projectId] ?? 0) + extra;
     total = weeklyExcess;
   }
-  return { total, byDay, byProject };
+  return { total, byDay, byProject, byDayProject };
 }

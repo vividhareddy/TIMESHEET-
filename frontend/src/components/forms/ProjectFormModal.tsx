@@ -29,6 +29,7 @@ export function ProjectFormModal({ open, project, onClose }: { open: boolean; pr
     endDate: addDays(todayISO(), 365),
     status: 'active',
     billable: true,
+    overtimeAccepted: false,
     color: PROJECT_COLOR_PALETTE[projects.length % PROJECT_COLOR_PALETTE.length],
   });
   const [form, setForm] = useState<ProjectInput>(blank);
@@ -143,6 +144,12 @@ export function ProjectFormModal({ open, project, onClose }: { open: boolean; pr
           <Select value={form.billable ? 'yes' : 'no'} onChange={(e) => set('billable', e.target.value === 'yes')}>
             <option value="yes">Billable</option>
             <option value="no">Non-billable</option>
+          </Select>
+        </Field>
+        <Field label="Overtime acceptance" hint="Whether employees can request or be flagged for overtime on this project.">
+          <Select value={form.overtimeAccepted ? 'yes' : 'no'} onChange={(e) => set('overtimeAccepted', e.target.value === 'yes')}>
+            <option value="no">Not Accepted</option>
+            <option value="yes">Accepted</option>
           </Select>
         </Field>
         <Field label="Description" className="sm:col-span-2">

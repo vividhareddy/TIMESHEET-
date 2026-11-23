@@ -22,6 +22,7 @@ import { ErrorState, Spinner } from '@/components/common/StatusScreen';
 import { HoursTable } from './HoursTable';
 import { ApprovalHistory } from './ApprovalHistory';
 import { ModifyHoursModal } from './ModifyHoursModal';
+import { TaskSummaryList } from './TaskSummaryList';
 
 type StatusFilter = Exclude<EntryStatus, 'draft'> | 'all';
 const STATUS_TABS: StatusFilter[] = ['pending', 'returned', 'rejected', 'approved', 'all'];
@@ -61,7 +62,7 @@ export function ApprovalBoard({ projectIds }: ApprovalBoardProps) {
   );
 
   const table = useTableState(filtered, {
-    searchText: (i) => `${i.employee.name} ${i.project.name} ${i.entry.description}`,
+    searchText: (i) => `${i.employee.name} ${i.project.name} ${i.entry.tasks.map((t) => `${t.title} ${t.description}`).join(' ')}`,
     accessors: { employee: (i) => i.employee.name, project: (i) => i.project.name, week: (i) => i.weekStart, total: (i) => i.total },
   });
 
@@ -118,7 +119,22 @@ export function ApprovalBoard({ projectIds }: ApprovalBoardProps) {
         </div>
       ),
     },
-    { key: 'description', header: 'Work description', hideOnTablet: 'wide', render: (i) => <p className="line-clamp-2 max-w-[260px] text-xs text-slate-500">{i.entry.description || '—'}</p> },
+    {
+      key: 'tasks',
+      header: 'Tasks',
+      hideOnTablet: 'wide',
+      render: (i) => {
+        const blocked = i.entry.tasks.filter((t) => t.status === 'blocked').length;
+        return i.entry.tasks.length === 0 ? (
+          <span className="text-xs text-slate-400">—</span>
+        ) : (
+          <span className="text-xs text-slate-500">
+            {i.entry.tasks.length} task{i.entry.tasks.length === 1 ? '' : 's'}
+            {blocked > 0 && <span className="text-rose-600"> · {blocked} blocked</span>}
+          </span>
+        );
+      },
+    },
     { key: 'status', header: 'Status', render: (i) => <StatusBadge status={i.entry.status} label={lookups.label(lookups.entryStatuses, i.entry.status)} /> },
     {
       key: 'actions',
@@ -339,8 +355,13 @@ function EntryReviewModal({
             </div>
           </div>
           <div>
-            <h4 className="mb-2 text-sm font-semibold text-slate-800">Work description</h4>
-            <p className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">{item.entry.description || 'No description provided.'}</p>
+            <h4 className="mb-2 text-sm font-semibold text-slate-800">Tasks</h4>
+            <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3">
+              <TaskSummaryList
+                rows={item.entry.tasks.map((t) => ({ id: t.id, projectName: item.project.name, projectColor: item.project.color, taskTitle: t.title, description: t.description, hoursSpent: t.hoursSpent, status: t.status, blockers: t.blockers }))}
+                emptyMessage="No tasks recorded."
+              />
+            </div>
             {item.allocation && item.total > item.allocation.weeklyHours && (
               <Alert tone="warning" className="mt-3">
                 Actual hours exceed the allocation by {formatHours(item.total - item.allocation.weeklyHours)}.

@@ -1,13 +1,15 @@
 import { Fragment, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, Lock, MessageSquare, NotebookPen, Plane } from 'lucide-react';
-import type { Allocation, EntryType, TimesheetEntry } from '@/types';
+import type { Allocation, EntryType, TimesheetEntry, TimesheetTask } from '@/types';
 import type { DayExpectation } from '@/utils/timesheet';
 import { dailyTotals, ENTRY_TYPE_LABEL, entryTotal, isEntryLocked } from '@/utils/timesheet';
-import { DAY_SHORT, formatShort } from '@/utils/date';
-import { cn, formatHours, percent, roundToIncrement, sum } from '@/utils/format';
+import { DAY_SHORT, formatDate, formatShort } from '@/utils/date';
+import { cn, formatHours, percent, sum } from '@/utils/format';
 import { useLookups } from '@/hooks/useLookups';
+import { useToast } from '@/context/ToastContext';
 import { StatusBadge } from '@/components/common/Badge';
 import { ProjectDot } from '@/components/common/Misc';
+import { ProjectTaskPanel } from './ProjectTaskPanel';
 
 const ENTRY_TYPE_ORDER: EntryType[] = ['regular', 'half_day', 'leave', 'holiday', 'overtime'];
 const ENTRY_TYPE_OPTIONS: Array<{ value: EntryType; label: string }> = ENTRY_TYPE_ORDER.map((value) => ({ value, label: ENTRY_TYPE_LABEL[value] }));
@@ -23,11 +25,13 @@ interface TimesheetGridProps {
   showWeekend: boolean;
   allowWeekendEntry: boolean;
   dailyThreshold: number;
-  increment: number;
   /** Preview hours for a day marked "Half day" — the server recomputes the authoritative value on save. */
   halfDayHours: number;
   readOnly?: boolean;
   invalidDescriptions?: Set<string>;
+  /** The week's authoritative per-day overtime hours (OvertimeBreakdown.byDay from computeOvertime) —
+   * shown here so the daily-total highlight always matches the overtime warning shown elsewhere. */
+  overtimeByDay?: number[];
 }
 
 export function TimesheetGrid({
@@ -39,12 +43,13 @@ export function TimesheetGrid({
   showWeekend,
   allowWeekendEntry,
   dailyThreshold,
-  increment,
   halfDayHours,
   readOnly,
   invalidDescriptions,
+  overtimeByDay,
 }: TimesheetGridProps) {
   const { project } = useLookups();
+  const toast = useToast();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const dayIdx = showWeekend ? [0, 1, 2, 3, 4, 5, 6] : [0, 1, 2, 3, 4];
   const totals = dailyTotals(entries);
@@ -62,27 +67,33 @@ export function TimesheetGrid({
 
   const update = (pid: string, patch: (e: TimesheetEntry) => TimesheetEntry) => onChange(entries.map((e) => (e.projectId === pid ? patch(e) : e)));
 
-  const setHour = (pid: string, i: number, raw: string, commit = false) => {
-    let v = raw === '' ? 0 : Number(raw);
-    if (!Number.isFinite(v) || v < 0) v = 0;
-    if (v > 24) v = 24;
-    if (commit) v = roundToIncrement(v, increment);
-    update(pid, (e) => {
-      const hours = [...e.hours];
-      hours[i] = v;
-      return { ...e, hours };
+  /** Hours are always derived from tasks — the single source of a day's hours (half_day/leave/holiday
+   * still override, exactly as before; tasks simply don't apply on those days). */
+  const hoursFromTasks = (entryTypes: EntryType[], tasks: TimesheetTask[]): number[] =>
+    entryTypes.map((type, i) => {
+      if (type === 'half_day') return halfDayHours; // preview only; server is authoritative
+      if (type === 'leave' || type === 'holiday') return 0; // tracked separately; no project hours that day
+      return sum(tasks.filter((t) => t.day === i).map((t) => t.hoursSpent));
     });
-  };
 
-  const setType = (pid: string, i: number, type: EntryType) =>
+  const setTasks = (pid: string, tasks: TimesheetTask[]) =>
+    update(pid, (e) => ({ ...e, tasks, hours: hoursFromTasks(e.entryTypes?.length === 7 ? e.entryTypes : defaultEntryTypes(), tasks) }));
+
+  const setType = (pid: string, i: number, type: EntryType) => {
+    // Checked immediately, per project, before the selection is ever applied — the server re-checks
+    // the same rule on save/submit, since this project's setting could change in the meantime.
+    if (type === 'overtime' && !project(pid)?.overtimeAccepted) {
+      toast.error('Overtime not permitted', 'You are not permitted to claim overtime for this project. Please select another work type or contact your Project Manager.');
+      return; // state is left untouched, so the dropdown shows the previous value again
+    }
     update(pid, (e) => {
       const entryTypes = [...(e.entryTypes?.length === 7 ? e.entryTypes : defaultEntryTypes())];
       entryTypes[i] = type;
-      const hours = [...e.hours];
-      if (type === 'half_day') hours[i] = halfDayHours; // preview only; server is authoritative
-      else if (type === 'leave' || type === 'holiday') hours[i] = 0; // tracked separately; no project hours that day
-      return { ...e, entryTypes, hours };
+      // Tasks only exist on regular/overtime days — switching a day away drops that day's tasks.
+      const tasks = type === 'regular' || type === 'overtime' ? e.tasks : e.tasks.filter((t) => t.day !== i);
+      return { ...e, entryTypes, tasks, hours: hoursFromTasks(entryTypes, tasks) };
     });
+  };
 
   const colCount = dayIdx.length + 4;
 
@@ -123,10 +134,12 @@ export function TimesheetGrid({
             const isOpen = expanded.has(e.projectId) || invalidDescriptions?.has(e.projectId);
             const total = entryTotal(e);
             const variance = alloc ? total - alloc.weeklyHours : 0;
+            const taskCount = e.tasks.length;
+            const blockedCount = e.tasks.filter((t) => t.status === 'blocked').length;
             return (
               <Fragment key={e.projectId}>
                 <tr className={cn(locked && 'bg-slate-50/60')}>
-                  <td className="px-4 py-2.5">
+                  <td className="px-4 py-3">
                     <button onClick={() => toggle(e.projectId)} className="flex w-full items-start gap-2 text-left" aria-expanded={!!isOpen}>
                       {isOpen ? <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" /> : <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />}
                       <span className="min-w-0">
@@ -135,11 +148,25 @@ export function TimesheetGrid({
                           <span className="truncate">{p?.name ?? e.projectId}</span>
                           {locked && <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-label="Locked" />}
                         </span>
-                        <span className={cn('mt-0.5 flex items-center gap-1 text-xs', e.description ? 'text-slate-500' : invalidDescriptions?.has(e.projectId) ? 'text-rose-600' : 'text-slate-400')}>
+                        <span
+                          className={cn(
+                            'mt-1 inline-flex w-fit items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
+                            taskCount > 0
+                              ? 'bg-slate-100 text-slate-600'
+                              : invalidDescriptions?.has(e.projectId)
+                                ? 'bg-rose-50 text-rose-600'
+                                : 'bg-brand-50 text-brand-700',
+                          )}
+                        >
                           <NotebookPen className="h-3 w-3" />
-                          {e.description ? 'Description added' : 'Add work description'}
+                          {taskCount > 0 ? `${taskCount} task${taskCount === 1 ? '' : 's'}${blockedCount ? ` · ${blockedCount} blocked` : ''}` : 'Add tasks'}
                           {e.managerComment && <MessageSquare className="ml-1 h-3 w-3 text-violet-500" aria-label="Manager comment" />}
                         </span>
+                        {p && (
+                          <span className="mt-1 block text-[11px] text-slate-400">
+                            {formatDate(p.startDate)} – {formatDate(p.endDate)}
+                          </span>
+                        )}
                       </span>
                     </button>
                   </td>
@@ -159,29 +186,14 @@ export function TimesheetGrid({
                     const disabled = locked || (weekend && !allowWeekendEntry);
                     const value = e.hours[i] ?? 0;
                     const type = e.entryTypes?.[i] ?? 'regular';
-                    const hoursDisabled = disabled || type === 'half_day' || type === 'leave' || type === 'holiday';
                     return (
-                      <td key={i} className={cn('px-1.5 py-2 text-center', (weekend || d.holiday) && 'bg-slate-50')}>
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          min={0}
-                          max={24}
-                          step={increment}
-                          disabled={hoursDisabled}
+                      <td key={i} className={cn('px-1.5 py-2.5 text-center', (weekend || d.holiday) && 'bg-slate-50')}>
+                        <div
                           aria-label={`${p?.name} ${DAY_SHORT[i]} hours`}
-                          value={value === 0 ? '' : value}
-                          placeholder="0"
-                          onChange={(ev) => setHour(e.projectId, i, ev.target.value)}
-                          onBlur={(ev) => setHour(e.projectId, i, ev.target.value, true)}
-                          className={cn(
-                            'no-spin h-9 w-full min-w-[52px] max-w-[68px] rounded-md border text-center text-sm tabular-nums transition-colors focus:outline-none focus:ring-2',
-                            hoursDisabled
-                              ? 'cursor-not-allowed border-transparent bg-transparent text-slate-600'
-                              : 'border-slate-300 bg-white text-slate-800 focus:border-brand-500 focus:ring-brand-500/20',
-                            !hoursDisabled && value % increment !== 0 && 'border-amber-400',
-                          )}
-                        />
+                          className="flex h-9 w-full min-w-[52px] max-w-[68px] items-center justify-center rounded-md border border-transparent bg-transparent text-sm tabular-nums text-slate-600"
+                        >
+                          {value > 0 ? formatHours(value, false) : <span className="text-slate-300">–</span>}
+                        </div>
                         <select
                           disabled={disabled}
                           aria-label={`${p?.name} ${DAY_SHORT[i]} entry type`}
@@ -218,26 +230,21 @@ export function TimesheetGrid({
                 {isOpen && (
                   <tr className="bg-slate-50/60">
                     <td colSpan={colCount} className="px-4 pb-4 pt-1">
-                      <div className="ml-6 grid gap-3 lg:grid-cols-[1fr_320px]">
+                      <div className="ml-6 grid gap-3 lg:grid-cols-[1fr_280px]">
                         <div>
-                          <label className="mb-1 block text-xs font-medium text-slate-600">
-                            Work description for {p?.name}
-                            <span className="ml-0.5 text-rose-500">*</span>
-                          </label>
-                          <textarea
-                            rows={2}
-                            disabled={locked}
-                            value={e.description}
-                            placeholder="Summarise the work completed this week (tickets, deliverables, meetings)…"
-                            onChange={(ev) => update(e.projectId, (x) => ({ ...x, description: ev.target.value }))}
-                            className={cn(
-                              'block w-full rounded-md border bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 disabled:bg-slate-100 disabled:text-slate-600',
-                              invalidDescriptions?.has(e.projectId) && !e.description.trim() ? 'border-rose-400' : 'border-slate-300',
-                            )}
+                          <p className="mb-2 text-xs font-medium text-slate-600">Tasks for {p?.name}</p>
+                          <ProjectTaskPanel
+                            tasks={e.tasks}
+                            entryTypes={e.entryTypes?.length === 7 ? e.entryTypes : defaultEntryTypes()}
+                            dayIdx={dayIdx}
+                            days={days}
+                            locked={locked}
+                            invalid={invalidDescriptions?.has(e.projectId)}
+                            onChange={(tasks) => setTasks(e.projectId, tasks)}
                           />
                         </div>
                         {e.managerComment && (
-                          <div className="rounded-md border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-800">
+                          <div className="h-fit rounded-md border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-800">
                             <p className="flex items-center gap-1.5 text-xs font-semibold">
                               <MessageSquare className="h-3.5 w-3.5" /> Manager comment
                             </p>
@@ -275,16 +282,18 @@ export function TimesheetGrid({
             <td className="px-4 py-2.5 font-semibold text-slate-800">Daily total</td>
             <td className="px-2 py-2.5 text-right font-semibold tabular-nums text-slate-600">{formatHours(totalAllocated)}</td>
             {dayIdx.map((i) => {
-              const over = totals[i] > (days[i].working ? dailyThreshold : 0);
+              const ot = overtimeByDay ? overtimeByDay[i] ?? 0 : totals[i] > (days[i].working ? dailyThreshold : 0) ? totals[i] - dailyThreshold : 0;
+              const over = ot > 0;
               return (
                 <td key={i} className="px-1.5 py-2.5 text-center">
                   <span
                     className={cn('inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold tabular-nums', over ? 'bg-amber-100 text-amber-800' : 'text-slate-800')}
-                    title={over ? 'Additional hours — flagged for overtime processing' : undefined}
+                    title={over ? `${formatHours(ot)} flagged for overtime processing` : undefined}
                   >
                     {over && <AlertTriangle className="h-3 w-3" />}
                     {formatHours(totals[i], false)}
                   </span>
+                  {over && <div className="mt-0.5 text-[10px] font-medium text-amber-700">+{formatHours(ot, false)} OT</div>}
                 </td>
               );
             })}

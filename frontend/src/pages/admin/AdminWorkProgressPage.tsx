@@ -4,7 +4,7 @@ import { WorkProgressView } from '@/components/workProgress/WorkProgressView';
 export function AdminWorkProgressPage() {
   return (
     <div>
-      <PageHeader title="Work Progress" description="Task updates uploaded by managers across the organisation." />
+      <PageHeader title="Work Progress" description="Daily task updates recorded by employees across the organisation, from their timesheets." />
       <WorkProgressView />
     </div>
   );

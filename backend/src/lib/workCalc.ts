@@ -99,6 +99,8 @@ export interface OvertimeBreakdown {
   total: number;
   byDay: number[];
   byProject: Record<string, number>;
+  /** Which project each day's overtime is attributed to (by override, or by default) — undefined on days with no overtime. */
+  byDayProject: Array<string | undefined>;
 }
 
 /**
@@ -106,15 +108,29 @@ export interface OvertimeBreakdown {
  * on weekends / holidays, topped up by any weekly excess beyond the weekly threshold.
  * Each overtime hour is attributed to the project with the most hours that day.
  */
-export function computeOvertime(entries: EntryLike[], weekStart: string, cal: CalendarLike | undefined, policy: PolicyLike): OvertimeBreakdown {
+export function computeOvertime(
+  entries: EntryLike[],
+  weekStart: string,
+  cal: CalendarLike | undefined,
+  policy: PolicyLike,
+  overrides?: Record<number, string>,
+  acceptingProjectIds?: Set<string>,
+): OvertimeBreakdown {
   const byDay = Array(7).fill(0) as number[];
+  const byDayProject = Array(7).fill(undefined) as Array<string | undefined>;
   const byProject: Record<string, number> = {};
-  if (!policy.enabled) return { total: 0, byDay, byProject };
+  if (!policy.enabled) return { total: 0, byDay, byProject, byDayProject };
 
+  const accepts = (projectId: string) => !acceptingProjectIds || acceptingProjectIds.has(projectId);
   const totals = dailyTotals(entries);
   const topProject = (i: number): string | undefined => {
+    const forced = overrides?.[i];
+    if (forced && accepts(forced) && entries.some((e) => e.projectId === forced && (e.hours[i] ?? 0) > 0)) return forced;
     let best: EntryLike | undefined;
-    for (const e of entries) if (!best || (e.hours[i] ?? 0) > (best.hours[i] ?? 0)) best = e;
+    for (const e of entries) {
+      if (!accepts(e.projectId)) continue;
+      if (!best || (e.hours[i] ?? 0) > (best.hours[i] ?? 0)) best = e;
+    }
     return best?.projectId;
   };
 
@@ -127,6 +143,7 @@ export function computeOvertime(entries: EntryLike[], weekStart: string, cal: Ca
     if (ot > 0) {
       byDay[i] = ot;
       const pid = topProject(i);
+      byDayProject[i] = pid;
       if (pid) byProject[pid] = sum([byProject[pid] ?? 0, ot]);
     }
   });
@@ -134,9 +151,9 @@ export function computeOvertime(entries: EntryLike[], weekStart: string, cal: Ca
   let total = sum(byDay);
   const weeklyExcess = Math.max(0, sum(totals) - policy.weeklyThreshold);
   if (weeklyExcess > total) {
-    const busiest = [...entries].sort((a, b) => entryTotal(b) - entryTotal(a))[0];
+    const busiest = [...entries].filter((e) => accepts(e.projectId)).sort((a, b) => entryTotal(b) - entryTotal(a))[0];
     if (busiest) byProject[busiest.projectId] = sum([byProject[busiest.projectId] ?? 0, weeklyExcess - total]);
     total = weeklyExcess;
   }
-  return { total, byDay, byProject };
+  return { total, byDay, byProject, byDayProject };
 }

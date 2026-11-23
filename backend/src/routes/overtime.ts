@@ -68,6 +68,12 @@ overtimeRouter.post('/', async (req, res) => {
   const allocated = (await loadAllocations(org, { from: date, to: date, employeeIds: [user.id] })).some((a) => a.projectId === projectId);
   if (!allocated) throw new HttpError(400, 'You are not allocated to this project on that date.', { projectId: 'Select a project you are allocated to.' });
 
+  // Never trust the client: a project that does not accept overtime can never receive a request, however it was sent.
+  const project = await Project.findOne({ organisationId: org, _id: projectId }).select('overtimeAccepted').lean<{ overtimeAccepted: boolean }>();
+  if (!project?.overtimeAccepted) {
+    throw new HttpError(400, 'This project does not accept overtime requests.', { projectId: 'This project does not accept overtime requests.' });
+  }
+
   const row = await withTransaction(async (session) => {
     // Serialise this employee's requests so the weekly maximum cannot be exceeded by concurrent submissions.
     await lockDoc(EmployeeModel, { _id: user.id }, session);

@@ -129,11 +129,12 @@ interface AppDataApi extends AppData {
   setEmployeeStatus(id: string, status: EmployeeStatus): Promise<void>;
   saveProject(input: ProjectInput, id?: string): Promise<Project>;
   setProjectStatus(id: string, status: ProjectStatus): Promise<void>;
+  setProjectOvertimeAcceptance(id: string, overtimeAccepted: boolean): Promise<void>;
   deleteProject(id: string): Promise<void>;
   saveAllocation(input: AllocationInput, id?: string): Promise<Allocation>;
   deleteAllocation(id: string): Promise<void>;
   // timesheets & approvals
-  saveTimesheet(weekStart: ISODate, entries: TimesheetEntry[], submit: boolean): Promise<Timesheet>;
+  saveTimesheet(weekStart: ISODate, entries: TimesheetEntry[], submit: boolean, overtimeProjectChoice?: Record<number, string>): Promise<Timesheet>;
   reviewEntries(items: ApprovalItemRef[], action: ReviewAction, comment?: string): Promise<void>;
   modifyEntryHours(item: ApprovalItemRef, hours: number[], reason: string): Promise<void>;
   reopenTimesheet(timesheetId: string, reason: string): Promise<void>;
@@ -231,6 +232,10 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         const saved = await projectService.setStatus(id, status);
         patch('projects', (l) => upsert(l, saved));
       },
+      async setProjectOvertimeAcceptance(id: string, overtimeAccepted: boolean) {
+        const saved = await projectService.setOvertimeAcceptance(id, overtimeAccepted);
+        patch('projects', (l) => upsert(l, saved));
+      },
       async saveAllocation(input: AllocationInput, id?: string) {
         const saved = id ? await allocationService.update(id, input) : await allocationService.create(input);
         patch('allocations', (l) => upsert(l, saved));
@@ -241,8 +246,12 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         patch('allocations', (l) => l.filter((a) => a.id !== id));
       },
       // ------------------------------------------------------- timesheets
-      async saveTimesheet(weekStart: ISODate, entries: TimesheetEntry[], submit: boolean) {
-        const body = { weekStart, entries: entries.map(({ projectId, hours, entryTypes, description }) => ({ projectId, hours, entryTypes, description })) };
+      async saveTimesheet(weekStart: ISODate, entries: TimesheetEntry[], submit: boolean, overtimeProjectChoice?: Record<number, string>) {
+        const body = {
+          weekStart,
+          entries: entries.map(({ projectId, hours, entryTypes, tasks }) => ({ projectId, hours, entryTypes, tasks })),
+          ...(overtimeProjectChoice ? { overtimeProjectChoice } : {}),
+        };
         const saved = submit ? await timesheetService.submit(body) : await timesheetService.saveDraft(body);
         patch('timesheets', (l) => upsert(l, saved));
         if (submit) await refresh('overtime');

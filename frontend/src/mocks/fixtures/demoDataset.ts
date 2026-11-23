@@ -13,6 +13,7 @@ import type {
   OvertimeRequest,
   Timesheet,
   TimesheetEntry,
+  TimesheetTask,
 } from '@/types';
 import { addDays, currentWeekStart } from '@/utils/date';
 import { allocationsForWeek, computeOvertime, leaveHours, weekExpectations } from '@/utils/timesheet';
@@ -164,11 +165,26 @@ export function buildSampleDatabase(): MockDatabase {
         const status = statusRule(emp.id, offset, alloc.projectId);
         const key = `${emp.id}|${alloc.projectId}|${offset}`;
         const pool = DESCRIPTIONS[alloc.projectId] ?? ['Project delivery activities.'];
+        const description = offset === 0 && pi === 2 ? '' : pool[(offset + pi) % pool.length]!;
+        const tasks: TimesheetTask[] = hours.flatMap((h, day) =>
+          h > 0
+            ? [{
+                id: `tsk-${emp.id}-${alloc.projectId}-${offset}-${day}`,
+                day,
+                title: description ? description.split('.')[0]!.slice(0, 80) : 'Project work',
+                description,
+                hoursSpent: h,
+                status: offset === 0 ? 'in_progress' : 'completed',
+                blockers: '',
+              }]
+            : [],
+        );
         return {
           projectId: alloc.projectId,
           hours,
           entryTypes: Array(7).fill('regular'),
-          description: offset === 0 && pi === 2 ? '' : pool[(offset + pi) % pool.length],
+          description,
+          tasks,
           status,
           managerComment: REVIEW_COMMENTS[key],
           reviewedBy: status === 'approved' || status === 'returned' || status === 'rejected' ? projectManager(alloc.projectId) : undefined,

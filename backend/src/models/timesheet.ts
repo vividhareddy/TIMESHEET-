@@ -8,6 +8,9 @@ export const EVENT_ACTIONS = ['saved', 'submitted', 'resubmitted', 'approved', '
 /** Per-day label on a timesheet entry — independent of the approval `status` above. */
 export const ENTRY_TYPES = ['regular', 'half_day', 'overtime', 'leave', 'holiday'] as const;
 
+/** Status of one task within an entry — the sole source of project/day progress reporting. */
+export const TASK_STATUSES = ['not_started', 'in_progress', 'completed', 'blocked'] as const;
+
 const sevenDays = (allowNull: boolean) => ({
   validator: (hours: number[] | null | undefined) =>
     hours == null || hours.length === 0 ? allowNull : hours.length === 7 && hours.every((h) => typeof h === 'number' && h >= 0 && h <= 24),
@@ -18,6 +21,24 @@ const sevenEntryTypes = {
   validator: (types: string[] | null | undefined) => types == null || types.length === 0 || (types.length === 7 && types.every((t) => (ENTRY_TYPES as readonly string[]).includes(t))),
   message: '{PATH} must hold 7 daily entry types (Monday–Sunday).',
 };
+
+/**
+ * One task/activity an employee logs against a project on one specific day (0 = Monday .. 6 = Sunday).
+ * A project/day's hours are the sum of that day's tasks — the sole source of progress reporting,
+ * replacing a standalone "Work Progress" feature (see routes/workProgress.ts).
+ */
+const taskSchema = new Schema(
+  {
+    id: { type: String, required: true },
+    day: { type: Number, required: true, min: 0, max: 6 },
+    title: { type: String, required: true, trim: true, maxlength: 200 },
+    description: { type: String, default: '', trim: true, maxlength: 2000 },
+    hoursSpent: { type: Number, required: true, min: 0.01, max: 24 },
+    status: { type: String, required: true, enum: TASK_STATUSES, default: 'not_started' },
+    blockers: { type: String, default: '', maxlength: 2000 },
+  },
+  { _id: false },
+);
 
 /**
  * One row per project on a weekly timesheet; hours[0..6] = Monday..Sunday. Approved per project.
@@ -32,7 +53,9 @@ const entrySchema = new Schema(
     entryTypes: { type: [String], default: () => Array(7).fill('regular'), validate: sevenEntryTypes },
     /** The employee's hours before an approver modified them; unset when never modified. */
     originalHours: { type: [Number], default: undefined, validate: sevenDays(true) },
+    /** Deprecated: superseded by `tasks`. Kept only so older stored entries keep their historical text. */
     description: { type: String, default: '' },
+    tasks: { type: [taskSchema], default: () => [] },
     status: { type: String, required: true, enum: ENTRY_STATUSES, default: 'draft' },
     managerComment: { type: String, default: null },
     reviewedBy: { type: String, default: null, ref: 'Employee' },
@@ -87,6 +110,22 @@ export const timesheetValidator = jsonSchema(['organisationId', 'employeeId', 'w
         entryTypes: { bsonType: 'array', minItems: 7, maxItems: 7, items: js.enum(ENTRY_TYPES) },
         originalHours: hoursArray,
         description: js.string,
+        tasks: {
+          bsonType: 'array',
+          items: {
+            bsonType: 'object',
+            required: ['id', 'day', 'title', 'hoursSpent', 'status'],
+            properties: {
+              id: js.string,
+              day: js.number(0, 6),
+              title: { bsonType: 'string', minLength: 1, maxLength: 200 },
+              description: { bsonType: 'string', maxLength: 2000 },
+              hoursSpent: js.number(0.01, 24),
+              status: js.enum(TASK_STATUSES),
+              blockers: { bsonType: 'string', maxLength: 2000 },
+            },
+          },
+        },
         status: js.enum(ENTRY_STATUSES),
         managerComment: js.nullableString,
         reviewedBy: js.nullableString,
