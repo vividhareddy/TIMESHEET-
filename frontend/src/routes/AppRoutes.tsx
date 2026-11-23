@@ -21,6 +21,7 @@ import { AdminApprovalsPage } from '@/pages/admin/AdminApprovalsPage';
 import { CalendarsPage } from '@/pages/admin/CalendarsPage';
 import { OvertimePoliciesPage } from '@/pages/admin/OvertimePoliciesPage';
 import { AdminReportsPage } from '@/pages/admin/AdminReportsPage';
+import { AdminWorkProgressPage } from '@/pages/admin/AdminWorkProgressPage';
 import { SettingsPage } from '@/pages/admin/SettingsPage';
 
 import { AssociateDashboard } from '@/pages/associate/AssociateDashboard';
@@ -30,6 +31,7 @@ import { MyCalendarPage } from '@/pages/associate/MyCalendarPage';
 import { LeaveRequestsPage } from '@/pages/associate/LeaveRequestsPage';
 import { MyOvertimePage } from '@/pages/associate/MyOvertimePage';
 import { MySubmissionsPage } from '@/pages/associate/MySubmissionsPage';
+import { MyWorkProgressPage } from '@/pages/associate/MyWorkProgressPage';
 
 import { ManagerDashboard } from '@/pages/manager/ManagerDashboard';
 import { MyTeamPage } from '@/pages/manager/MyTeamPage';
@@ -37,6 +39,7 @@ import { ProjectAllocationPage } from '@/pages/manager/ProjectAllocationPage';
 import { TimesheetApprovalsPage } from '@/pages/manager/TimesheetApprovalsPage';
 import { OvertimeApprovalsPage } from '@/pages/manager/OvertimeApprovalsPage';
 import { ManagerReportsPage } from '@/pages/manager/ManagerReportsPage';
+import { ManagerWorkProgressPage } from '@/pages/manager/ManagerWorkProgressPage';
 import { TeamCalendarPage } from '@/pages/manager/TeamCalendarPage';
 
 const MANAGER_REFRESH_PAGES = new Set(['/manager/dashboard', '/manager/team', '/manager/allocation']);
@@ -141,6 +144,7 @@ export function AppRoutes() {
         <Route path="projects" element={<ProjectsPage />} />
         <Route path="allocations" element={<AllocationsPage />} />
         <Route path="timesheets" element={<AdminTimesheetsPage />} />
+        <Route path="work-progress" element={<AdminWorkProgressPage />} />
         <Route path="approvals" element={<AdminApprovalsPage />} />
         <Route path="calendars" element={<CalendarsPage />} />
         <Route path="overtime-policies" element={<OvertimePoliciesPage />} />
@@ -154,6 +158,7 @@ export function AppRoutes() {
         <Route path="dashboard" element={<AssociateDashboard />} />
         <Route path="projects" element={<MyProjectsPage />} />
         <Route path="timesheet" element={<MyTimesheetPage />} />
+        <Route path="work-progress" element={<MyWorkProgressPage />} />
         <Route path="calendar" element={<MyCalendarPage />} />
         <Route path="leave" element={<LeaveRequestsPage />} />
         <Route path="overtime" element={<MyOvertimePage />} />
@@ -166,6 +171,7 @@ export function AppRoutes() {
         <Route path="dashboard" element={<ManagerDashboard />} />
         <Route path="team" element={<MyTeamPage />} />
         <Route path="allocation" element={<ProjectAllocationPage />} />
+        <Route path="work-progress" element={<ManagerWorkProgressPage />} />
         <Route path="approvals" element={<TimesheetApprovalsPage />} />
         <Route path="overtime" element={<OvertimeApprovalsPage />} />
         <Route path="reports" element={<ManagerReportsPage />} />

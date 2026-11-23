@@ -59,3 +59,15 @@ export function downloadCsv(filename: string, rows: Array<Array<string | number>
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+/** Trigger a browser download of a Blob received from the API (e.g. a server-generated CSV). */
+export function downloadBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

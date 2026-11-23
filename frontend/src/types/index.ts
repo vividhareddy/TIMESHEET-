@@ -243,6 +243,30 @@ export interface ReferenceData {
   overtimeApprovers: SelectOption<OvertimeApprover>[];
 }
 
+// ------------------------------------------------------------ Work Progress
+
+/** Status of one reported task update. Separate from TimesheetStatus — never feeds into timesheet totals. */
+export type WorkStatus = 'not_started' | 'in_progress' | 'completed' | 'blocked';
+
+/** One employee's reported task update for one project on one date, uploaded by a manager/admin via CSV. */
+export interface WorkProgressRecord {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  projectId: string;
+  projectName: string;
+  workDate: ISODate;
+  taskTitle: string;
+  workDescription: string;
+  hoursSpent: number;
+  workStatus: WorkStatus;
+  blockers: string | null;
+  nextDayPlan: string | null;
+  uploadedBy: string;
+  uploadBatchId: string;
+  createdAt: string;
+}
+
 // ----------------------------------------------------------- UI helper types
 
 export interface Notification {

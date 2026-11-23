@@ -18,4 +18,5 @@ export { reportService } from './reportService';
 export { lookupService } from './lookupService';
 export { mockControlService } from './mockControlService';
 export { lmsService } from './lmsService';
+export { workProgressService } from './workProgressService';
 export { API_BASE_URL } from './config';

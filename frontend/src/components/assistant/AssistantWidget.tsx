@@ -38,11 +38,12 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { LeaveDuration, Role, TimesheetStatus } from '@/types';
-import type { CatalogCourse, TeamAvailability } from '@/types/api';
-import { IS_MOCK_MODE, leaveService, lmsService } from '@/services';
+import type { CatalogCourse, TeamAvailability, WorkProgressEmployeeRow, WorkProgressQuery } from '@/types/api';
+import { IS_MOCK_MODE, leaveService, lmsService, workProgressService } from '@/services';
 import { useAppData } from '@/context/AppDataContext';
-import { useCurrentUser, useLookups } from '@/hooks/useLookups';
+import { useCurrentUser, useLookups, useManagedProjects } from '@/hooks/useLookups';
 import { useNotifications } from '@/hooks/useNotifications';
+import { useTeam } from '@/hooks/useTeam';
 import { useLmsLauncher, type LmsPage } from '@/hooks/useLmsLauncher';
 import { currentWeekStart, formatDate, formatWeekRange, todayISO } from '@/utils/date';
 import { deriveTimesheetStatus, entryTotal, findHoliday, isWorkingDay, timesheetTotal } from '@/utils/timesheet';
@@ -64,6 +65,7 @@ import {
   type Feature,
 } from './knowledge';
 import { addMonths, dayLabel, monthLabel, monthOf, parseDates, parseMonth, suggestLeaveDays, type ISODate } from './leavePlanner';
+import { matchEmployeeName, matchProjectName, parseRelativeRange, summarizeProgress } from './workProgressPlanner';
 
 /**
  * A guided assistant that pops up right after sign-in and asks where the user wants to go. It offers buttons for
@@ -72,7 +74,7 @@ import { addMonths, dayLabel, monthLabel, monthOf, parseDates, parseMonth, sugge
  * No AI service is involved.
  */
 
-type NodeId = 'welcome' | 'menu' | 'timesheet' | 'lms' | 'attention' | 'leave' | 'plan' | 'overtime' | 'thanks' | 'fallback';
+type NodeId = 'welcome' | 'menu' | 'timesheet' | 'lms' | 'attention' | 'leave' | 'plan' | 'overtime' | 'progress' | 'thanks' | 'fallback';
 
 /** Steps of the leave planner. */
 type LeaveStep =
@@ -90,7 +92,8 @@ type Action =
   | { kind: 'lms'; page?: LmsPage }
   | { kind: 'leave'; step: LeaveStep }
   /** Course answers: the overview, or one category's courses. */
-  | { kind: 'courses'; category?: string };
+  | { kind: 'courses'; category?: string }
+  | { kind: 'progress'; query: string };
 
 /** Where the leave planner is waiting for the user's answer (typed or tapped). */
 interface PlanState {
@@ -207,6 +210,7 @@ function intentFor(text: string): NodeId {
     return 'plan';
   if (/\b(thanks?|thank you|thx|great|cool)\b/.test(t)) return 'thanks';
   if (/\b(hi|hello|hey|menu|start|help|options?)\b/.test(t)) return 'menu';
+  if (/\b(work ?updates?|status ?updates?|progress|tasks?|blockers?|blocked|completed?)\b/.test(t)) return 'progress';
   if (/\b(leave|vacation|holiday|time ?off|sick)\b/.test(t)) return 'leave';
   if (/\b(overtime|ot|extra hours?)\b/.test(t)) return 'overtime';
   if (/\b(approv\w*|pending|review|attention|to ?do|notifications?|alerts?)\b/.test(t)) return 'attention';
@@ -236,10 +240,12 @@ function framingLms(): Window | null {
 export function AssistantWidget({ role, embedded = false }: { role: Role; embedded?: boolean }) {
   const navigate = useNavigate();
   const user = useCurrentUser();
-  const { timesheets, leaves, calendars, applyLeave, allocations, projects } = useAppData();
+  const { timesheets, leaves, calendars, employees, applyLeave, allocations, projects } = useAppData();
   const { employeeName, project } = useLookups();
   const { counts, items } = useNotifications();
   const lms = useLmsLauncher();
+  const myTeam = useTeam();
+  const myManagedProjects = useManagedProjects();
 
   const [open, setOpen] = useState(embedded);
   /** Full-screen welcome shown right after sign-in; otherwise the assistant is a small panel in the corner. */
@@ -319,6 +325,8 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
       }
       case 'overtime':
         return overtimeStep();
+      case 'progress':
+        return progressMenuStep();
     }
   };
 
@@ -427,6 +435,29 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
     if (role === 'manager')
       return { text: `${counts.overtime || 'No'} overtime request${counts.overtime === 1 ? ' is' : 's are'} waiting for you.`, options: [{ id: 'ot', label: 'Overtime approvals', icon: Timer, count: counts.overtime || undefined, action: { kind: 'nav', to: '/manager/overtime' } }, BACK] };
     return { text: 'Overtime eligibility and policies are set under Overtime & Policies.', options: [{ id: 'ot', label: 'Overtime & policies', icon: Timer, action: { kind: 'nav', to: '/admin/overtime-policies' } }, BACK] };
+  }
+
+  /** Entry point for Work Progress: offered as a few quick options; typed free text is handled by startProgress() instead. */
+  function progressMenuStep(): Reply {
+    if (role === 'associate')
+      return {
+        text: 'I can show your own work progress updates — the task notes your manager uploaded for you.',
+        options: [
+          { id: 'wp-today', label: "Today's updates", icon: ClipboardList, action: { kind: 'progress', query: 'today' } },
+          { id: 'wp-week', label: "This week's updates", icon: ClipboardList, action: { kind: 'progress', query: 'this week' } },
+          BACK,
+        ],
+      };
+    return {
+      text: "I can summarize your team's work progress updates (uploaded from the Work Progress CSV), or find a specific teammate or project.",
+      options: [
+        { id: 'wp-today', label: "Team's progress today", icon: ClipboardList, action: { kind: 'progress', query: 'today' } },
+        { id: 'wp-week', label: "Team's progress this week", icon: ClipboardList, action: { kind: 'progress', query: 'this week' } },
+        { id: 'wp-blocked', label: 'Who has blocked tasks?', icon: ClipboardList, action: { kind: 'progress', query: 'blocked tasks' } },
+        { id: 'wp-go', label: 'Open Work Progress', icon: ClipboardList, action: { kind: 'nav', to: role === 'admin' ? '/admin/work-progress' : '/manager/work-progress' } },
+        BACK,
+      ],
+    };
   }
 
   // Timers read the newest data through this ref, not the values captured when they were scheduled.
@@ -678,6 +709,68 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
     const found = searchFeatures(text, role, true);
     if (!found.length) return null;
     return { text: found.length === 1 ? 'I think this is what you are looking for:' : "Here's what I found:", options: [...found.map(featureOption), BACK] };
+  };
+
+  // ------------------------------------------------------------------ work progress
+
+  const COMMON_CAPS = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|today|yesterday)\b/i;
+
+  function describePersonRows(rows: WorkProgressEmployeeRow[], rangeLabel: string | undefined, whose: string): Reply {
+    if (!rows.length) return { text: `I couldn't find any work progress updates for ${whose}${rangeLabel ? ` for ${rangeLabel}` : ''}.`, options: [BACK] };
+    const counts = summarizeProgress(rows);
+    const lines = [
+      `📋 ${whose === 'you' ? 'Your' : `${whose}'s`} progress${rangeLabel ? ` for ${rangeLabel}` : ''}: ${counts.total} update${counts.total === 1 ? '' : 's'}, ${counts.completed} completed, ${counts.inProgress} in progress, ${counts.blocked} blocked, ${formatHoursShort(counts.totalHours)} logged.`,
+      ...rows.slice(0, 5).map((r) => `• ${r.workDate} · ${r.projectName}: ${r.taskTitle} (${r.workStatus.replace('_', ' ')})`),
+    ];
+    return { text: lines.join('\n'), options: [BACK] };
+  }
+
+  function describeTeamRows(rows: WorkProgressEmployeeRow[], rangeLabel: string | undefined, scopeLabel?: string): Reply {
+    const openOption: Option = { id: 'wp-go', label: 'Open Work Progress', icon: ClipboardList, action: { kind: 'nav', to: role === 'admin' ? '/admin/work-progress' : '/manager/work-progress' } };
+    if (!rows.length) return { text: `No work progress updates found${scopeLabel ? ` for ${scopeLabel}` : ''}${rangeLabel ? ` (${rangeLabel})` : ''}.`, options: [openOption, BACK] };
+    const counts = summarizeProgress(rows);
+    const people = new Set(rows.map((r) => r.employeeName)).size;
+    const lines = [
+      `📋 Team progress${scopeLabel ? ` for ${scopeLabel}` : ''}${rangeLabel ? ` (${rangeLabel})` : ''}: ${counts.total} update${counts.total === 1 ? '' : 's'} from ${people} ${people === 1 ? 'person' : 'people'}, ${counts.completed} completed, ${counts.inProgress} in progress, ${counts.blocked} blocked, ${formatHoursShort(counts.totalHours)} logged.`,
+      ...rows.slice(0, 6).map((r) => `• ${r.employeeName} · ${r.projectName}: ${r.taskTitle} (${r.workStatus.replace('_', ' ')})`),
+    ];
+    return { text: lines.join('\n'), options: [openOption, BACK] };
+  }
+
+  /** Answers a Work Progress question. Only ever queries people/projects already authorized for this role. */
+  const startProgress = (query: string) => {
+    botSaysAsync(async () => {
+      const range = parseRelativeRange(query, today);
+      const params: WorkProgressQuery = range ? { from: range.from, to: range.to } : {};
+      const wantsBlocked = /\bblockers?|blocked\b/i.test(query);
+
+      if (role === 'associate') {
+        const rows = await workProgressService.employeeProgress(user.id, params);
+        return describePersonRows(wantsBlocked ? rows.filter((r) => r.workStatus === 'blocked') : rows, range?.label, 'you');
+      }
+
+      // Manager/admin: names and projects are only ever matched against this role's own authorized list,
+      // so a mentioned name outside that list never reaches the API with a guessed id.
+      const peopleList = role === 'admin' ? employees : myTeam.team;
+      const projectList = role === 'admin' ? [] : myManagedProjects;
+      const person = matchEmployeeName(query, peopleList);
+      const project = matchProjectName(query, projectList);
+
+      const properNoun = query.match(/\b[A-Z][a-z]{2,}\b/);
+      if (!person && properNoun && !COMMON_CAPS.test(properNoun[0])) {
+        return { text: "I can only show progress for people on your own team. Try a name from your team, or ask about the whole team instead.", options: [BACK] };
+      }
+      if (person) {
+        const rows = await workProgressService.employeeProgress(person.id, params);
+        return describePersonRows(wantsBlocked ? rows.filter((r) => r.workStatus === 'blocked') : rows, range?.label, person.name);
+      }
+
+      const teamParams: WorkProgressQuery = { ...params };
+      if (project) teamParams.projectId = project.id;
+      if (wantsBlocked) teamParams.status = 'blocked';
+      const rows = await workProgressService.team(teamParams);
+      return describeTeamRows(rows, range?.label, project?.name);
+    });
   };
 
   // ------------------------------------------------------------------ leave planner
@@ -1061,6 +1154,10 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
       leaveAction(action.step);
       return;
     }
+    if (action.kind === 'progress') {
+      startProgress(action.query);
+      return;
+    }
     resetPlan();
     if (action.kind === 'courses') {
       botSaysAsync(() => courseReply({ category: action.category }));
@@ -1068,6 +1165,7 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
     }
     if (action.kind === 'node') {
       if (action.node === 'plan') startPlan(null);
+      else if (action.node === 'progress') startProgress('');
       else botSays(action.node);
       return;
     }
@@ -1109,6 +1207,7 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
     if (answerPlanner(text)) return;
     const intent = intentFor(text);
     if (intent === 'plan') return startPlan(parseMonth(text, todayISO()));
+    if (intent === 'progress') return startProgress(text);
     const answer = intent === 'thanks' || intent === 'menu' ? null : lookup(text);
     if (answer) return botSaysAsync(answer);
     // Feature search answers anything not otherwise understood, and LMS pages (live training, exams, certificates)
