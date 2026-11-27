@@ -45,8 +45,15 @@ const holidaySchema = new Schema(
     date: isoDate(),
     name: { type: String, required: true, trim: true, maxlength: 100 },
     type: { type: String, required: true, enum: HOLIDAY_TYPES },
+    /** Employees may choose whether to take this one (e.g. a floater holiday), rather than it applying to everyone. */
+    isOptional: { type: Boolean, required: true, default: false },
+    /** Soft-deactivate: kept for audit/history instead of deleted; excluded from working-hours calculations. */
+    isActive: { type: Boolean, required: true, default: true },
+    description: { type: String, trim: true, maxlength: 500, default: '' },
+    createdBy: { type: String, ref: 'Employee', default: null },
+    updatedBy: { type: String, ref: 'Employee', default: null },
   },
-  { collection: 'holidays' },
+  { collection: 'holidays', timestamps: true },
 );
 holidaySchema.index({ calendarId: 1, date: 1 }, { name: 'holidays_calendar_id_date_key', unique: true });
 
@@ -57,4 +64,9 @@ export const holidayValidator = jsonSchema(['calendarId', 'date', 'name', 'type'
   date: js.isoDate,
   name: { bsonType: 'string', minLength: 1, maxLength: 100 },
   type: js.enum(HOLIDAY_TYPES),
+  isOptional: js.bool,
+  isActive: js.bool,
+  description: { bsonType: 'string', maxLength: 500 },
+  createdBy: js.nullableString,
+  updatedBy: js.nullableString,
 });

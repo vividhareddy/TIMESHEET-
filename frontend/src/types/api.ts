@@ -182,6 +182,9 @@ export interface HolidayInput {
   date: ISODate;
   name: string;
   type: HolidayType;
+  isOptional: boolean;
+  isActive: boolean;
+  description: string;
 }
 
 // ------------------------------------------------------------ lookups admin

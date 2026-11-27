@@ -136,13 +136,20 @@ export interface Timesheet {
 
 // ------------------------------------------------------------------ Calendars
 
-export type HolidayType = 'public' | 'company';
+export type HolidayType = 'public' | 'state' | 'company';
 
 export interface Holiday {
   id: string;
   date: ISODate;
   name: string;
   type: HolidayType;
+  /** When true, employees may choose whether to take this holiday (e.g. a floater). */
+  isOptional: boolean;
+  /** Soft-deactivated holidays are kept for history but no longer apply to anyone's hours. */
+  isActive: boolean;
+  description: string;
+  createdBy: string | null;
+  updatedBy: string | null;
 }
 
 export interface WorkCalendar {

@@ -30,7 +30,8 @@ import { WeeklyProgressSummary } from '@/components/timesheet/WeeklyProgressSumm
 
 function sameEntries(a: TimesheetEntry[], b: TimesheetEntry[]) {
   return (
-    JSON.stringify(a.map((e) => [e.projectId, e.entryTypes, e.tasks])) === JSON.stringify(b.map((e) => [e.projectId, e.entryTypes, e.tasks]))
+    JSON.stringify(a.map((e) => [e.projectId, e.hours, e.entryTypes, e.tasks])) ===
+    JSON.stringify(b.map((e) => [e.projectId, e.hours, e.entryTypes, e.tasks]))
   );
 }
 
@@ -148,25 +149,26 @@ export function MyTimesheetPage() {
         const prev = previous.entries.find((p) => p.projectId === r.projectId);
         if (!prev) return r;
         const prevTypes = prev.entryTypes?.length === 7 ? prev.entryTypes : Array(7).fill('regular');
-        // Do not copy entry types, or tasks, into holidays / non-working days.
+        // Do not copy hours, entry types, or tasks into holidays / non-working days.
         const entryTypes = prevTypes.map((t, i) => (days[i].working ? t : 'regular'));
         const tasks = prev.tasks.filter((t) => days[t.day]?.working && (entryTypes[t.day] === 'regular' || entryTypes[t.day] === 'overtime')).map((t) => ({ ...t, id: crypto.randomUUID() }));
-        const hours = entryTypes.map((type, i) => {
-          if (type === 'half_day') return halfDay; // recomputed for this week's schedule
-          if (type === 'leave' || type === 'holiday') return 0;
-          return sum(tasks.filter((t) => t.day === i).map((t) => t.hoursSpent));
+        const hours = prev.hours.map((h, i) => {
+          if (!days[i].working) return 0;
+          if (entryTypes[i] === 'half_day') return halfDay; // recomputed for this week's schedule
+          if (entryTypes[i] === 'leave' || entryTypes[i] === 'holiday') return 0;
+          return h;
         });
         return { ...r, hours, entryTypes, tasks };
       }),
     );
-    toast.info('Copied previous week', 'Review the tasks before saving.');
+    toast.info('Copied previous week', 'Review the hours and tasks before saving.');
   };
 
   return (
     <div>
       <PageHeader
         title="My Timesheet"
-        description="Log tasks for each allocated project — hours are calculated automatically from your tasks."
+        description="Record actual hours worked on each allocated project. Use 0.5-hour increments, and log tasks to describe the work."
         actions={<WeekNavigator weekStart={weekStart} onChange={setWeek} />}
       />
 
@@ -257,6 +259,7 @@ export function MyTimesheetPage() {
             showWeekend={showWeekend}
             allowWeekendEntry={settings.allowWeekendEntry}
             dailyThreshold={policy.dailyThreshold}
+            increment={settings.hourIncrement}
             halfDayHours={halfDay}
             invalidDescriptions={invalid}
             overtimeByDay={overtime.byDay}

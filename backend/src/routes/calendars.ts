@@ -19,6 +19,11 @@ interface HolidayLean {
   date: string;
   name: string;
   type: string;
+  isOptional: boolean;
+  isActive: boolean;
+  description: string;
+  createdBy: string | null;
+  updatedBy: string | null;
 }
 
 const toCalendar = (c: CalendarLean, holidays: HolidayLean[]) => ({
@@ -28,7 +33,19 @@ const toCalendar = (c: CalendarLean, holidays: HolidayLean[]) => ({
   timezone: c.timezone,
   workingDays: c.workingDays,
   hoursPerDay: c.hoursPerDay,
-  holidays: holidays.filter((h) => h.calendarId === c._id).map((h) => ({ id: h._id, date: h.date, name: h.name, type: h.type })),
+  holidays: holidays
+    .filter((h) => h.calendarId === c._id)
+    .map((h) => ({
+      id: h._id,
+      date: h.date,
+      name: h.name,
+      type: h.type,
+      isOptional: h.isOptional,
+      isActive: h.isActive,
+      description: h.description,
+      createdBy: h.createdBy,
+      updatedBy: h.updatedBy,
+    })),
 });
 
 async function loadCalendar(org: string, id: string) {
@@ -64,12 +81,16 @@ function validateHoliday(body: unknown) {
   const date = str(b.date);
   const name = str(b.name);
   const type = str(b.type);
+  const description = str(b.description ?? '');
+  const isOptional = b.isOptional === true;
+  const isActive = b.isActive !== false;
   if (!isISODate(date)) errors.date = 'Date is required.';
   if (!name) errors.name = 'Holiday name is required.';
   else if (name.length > 100) errors.name = 'Use at most 100 characters.';
   if (!['public', 'state', 'company'].includes(type)) errors.type = 'Type is required.';
+  if (description.length > 500) errors.description = 'Use at most 500 characters.';
   assertValid(errors);
-  return { date, name, type: type as (typeof HOLIDAY_TYPES)[number] };
+  return { date, name, type: type as (typeof HOLIDAY_TYPES)[number], description, isOptional, isActive };
 }
 
 const duplicateCalendar = (err: unknown) =>
@@ -112,8 +133,9 @@ calendarsRouter.post('/:id/holidays', requireRole('admin'), async (req, res) => 
   const id = assertId(req.params.id, 'Calendar');
   await loadCalendar(org, id);
   const h = validateHoliday(req.body);
+  const userId = currentUser(res).id;
   try {
-    await Holiday.create({ calendarId: id, ...h });
+    await Holiday.create({ calendarId: id, ...h, createdBy: userId, updatedBy: userId });
   } catch (err) {
     throw duplicateHoliday(err);
   }
@@ -126,7 +148,7 @@ calendarsRouter.put('/:id/holidays/:holidayId', requireRole('admin'), async (req
   const holidayId = assertId(req.params.holidayId, 'Holiday');
   await loadCalendar(org, id);
   const h = validateHoliday(req.body);
-  const result = await Holiday.updateOne({ calendarId: id, _id: holidayId }, { $set: h }, { runValidators: true }).catch((err) => Promise.reject(duplicateHoliday(err)));
+  const result = await Holiday.updateOne({ calendarId: id, _id: holidayId }, { $set: { ...h, updatedBy: currentUser(res).id } }, { runValidators: true }).catch((err) => Promise.reject(duplicateHoliday(err)));
   if (!result.matchedCount) throw new HttpError(404, 'Holiday not found.');
   res.json(await loadCalendar(org, id));
 });

@@ -28,7 +28,7 @@ function referenceData(): ReferenceData {
     ],
     requestStatuses: [opt('pending', 'Pending'), opt('approved', 'Approved'), opt('rejected', 'Rejected')],
     leaveDurations: [opt('full', 'Full Day'), opt('half', 'Half Day')],
-    holidayTypes: [opt('public', 'Public holiday'), opt('company', 'Company holiday')],
+    holidayTypes: [opt('public', 'Public holiday'), opt('state', 'State holiday'), opt('company', 'Company holiday')],
     overtimeApprovers: [opt('project_manager', 'Project manager of the project'), opt('reporting_manager', "Employee's reporting manager"), opt('admin', 'Administrator')],
   };
 }
@@ -142,7 +142,7 @@ function findCalendar(id: string): WorkCalendar {
 function validateHoliday(cal: WorkCalendar, body: HolidayInput, id?: string): HolidayInput {
   required(body as unknown as Record<string, unknown>, { date: 'Date', name: 'Holiday name', type: 'Type' });
   if (cal.holidays.some((h) => h.date === body.date && h.id !== id)) throw conflict('Duplicate holiday.', { date: 'A holiday already exists on this date.' });
-  return { ...body, name: body.name.trim() };
+  return { ...body, name: body.name.trim(), isOptional: !!body.isOptional, isActive: body.isActive !== false, description: (body.description ?? '').trim() };
 }
 
 export const coreRoutes = [
@@ -320,15 +320,18 @@ export const coreRoutes = [
   }, { roles: ['admin'] }),
   route('POST', '/calendars/:id/holidays', (req) => {
     const cal = findCalendar(req.params.id);
-    const h: Holiday = { ...validateHoliday(cal, req.body), id: newId('hol') };
+    const h: Holiday = { ...validateHoliday(cal, req.body), id: newId('hol'), createdBy: req.user?.id ?? null, updatedBy: req.user?.id ?? null };
     cal.holidays = [...cal.holidays, h].sort((a, b) => a.date.localeCompare(b.date));
     return cal;
   }, { roles: ['admin'] }),
   route('PUT', '/calendars/:id/holidays/:holidayId', (req) => {
     const cal = findCalendar(req.params.id);
-    if (!cal.holidays.some((h) => h.id === req.params.holidayId)) throw notFound('Holiday');
+    const existing = cal.holidays.find((h) => h.id === req.params.holidayId);
+    if (!existing) throw notFound('Holiday');
     const body = validateHoliday(cal, req.body, req.params.holidayId);
-    cal.holidays = cal.holidays.map((h) => (h.id === req.params.holidayId ? { ...body, id: h.id } : h)).sort((a, b) => a.date.localeCompare(b.date));
+    cal.holidays = cal.holidays
+      .map((h) => (h.id === req.params.holidayId ? { ...body, id: h.id, createdBy: existing.createdBy, updatedBy: req.user?.id ?? null } : h))
+      .sort((a, b) => a.date.localeCompare(b.date));
     return cal;
   }, { roles: ['admin'] }),
   route('DELETE', '/calendars/:id/holidays/:holidayId', (req) => {

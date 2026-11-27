@@ -454,7 +454,6 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
         { id: 'wp-today', label: "Team's progress today", icon: ClipboardList, action: { kind: 'progress', query: 'today' } },
         { id: 'wp-week', label: "Team's progress this week", icon: ClipboardList, action: { kind: 'progress', query: 'this week' } },
         { id: 'wp-blocked', label: 'Who has blocked tasks?', icon: ClipboardList, action: { kind: 'progress', query: 'blocked tasks' } },
-        { id: 'wp-go', label: 'Open Work Progress', icon: ClipboardList, action: { kind: 'nav', to: role === 'admin' ? '/admin/work-progress' : '/manager/work-progress' } },
         BACK,
       ],
     };
@@ -587,7 +586,7 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
 
   const holidaysReply = (): Reply => {
     const cal = calendars.find((c) => c.id === user.calendarId);
-    const next = (cal?.holidays ?? []).filter((h) => h.date >= todayISO()).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 6);
+    const next = (cal?.holidays ?? []).filter((h) => h.isActive && h.date >= todayISO()).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 6);
     if (!cal) return { text: "You don't have a holiday calendar assigned yet. Ask your administrator to set one.", options: [BACK] };
     if (!next.length) return { text: `No more holidays are scheduled on your ${cal.name}.`, options: [calendarNav, planOption, BACK] };
     return {
@@ -726,15 +725,14 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
   }
 
   function describeTeamRows(rows: WorkProgressEmployeeRow[], rangeLabel: string | undefined, scopeLabel?: string): Reply {
-    const openOption: Option = { id: 'wp-go', label: 'Open Work Progress', icon: ClipboardList, action: { kind: 'nav', to: role === 'admin' ? '/admin/work-progress' : '/manager/work-progress' } };
-    if (!rows.length) return { text: `No work progress updates found${scopeLabel ? ` for ${scopeLabel}` : ''}${rangeLabel ? ` (${rangeLabel})` : ''}.`, options: [openOption, BACK] };
+    if (!rows.length) return { text: `No work progress updates found${scopeLabel ? ` for ${scopeLabel}` : ''}${rangeLabel ? ` (${rangeLabel})` : ''}.`, options: [BACK] };
     const counts = summarizeProgress(rows);
     const people = new Set(rows.map((r) => r.employeeName)).size;
     const lines = [
       `📋 Team progress${scopeLabel ? ` for ${scopeLabel}` : ''}${rangeLabel ? ` (${rangeLabel})` : ''}: ${counts.total} update${counts.total === 1 ? '' : 's'} from ${people} ${people === 1 ? 'person' : 'people'}, ${counts.completed} completed, ${counts.inProgress} in progress, ${counts.blocked} blocked, ${formatHoursShort(counts.totalHours)} logged.`,
       ...rows.slice(0, 6).map((r) => `• ${r.employeeName} · ${r.projectName}: ${r.taskTitle} (${r.workStatus.replace('_', ' ')})`),
     ];
-    return { text: lines.join('\n'), options: [openOption, BACK] };
+    return { text: lines.join('\n'), options: [BACK] };
   }
 
   /** Answers a Work Progress question. Only ever queries people/projects already authorized for this role. */

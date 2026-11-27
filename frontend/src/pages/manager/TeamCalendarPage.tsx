@@ -22,7 +22,9 @@ export function TeamCalendarPage() {
   const events = useMemo<CalendarEvent[]>(
     () => [
       ...shownCals.flatMap((c) =>
-        c.holidays.map<CalendarEvent>((h) => ({ id: `${c.id}-${h.id}`, date: h.date, label: `${c.country} · ${h.name}`, tone: h.type === 'public' ? 'holiday' : 'company', detail: `${c.name} — ${h.type} holiday` })),
+        c.holidays
+          .filter((h) => h.isActive)
+          .map<CalendarEvent>((h) => ({ id: `${c.id}-${h.id}`, date: h.date, label: `${c.country} · ${h.name}`, tone: h.type === 'public' ? 'holiday' : 'company', detail: `${c.name} — ${h.type} holiday${h.isOptional ? ' · Optional' : ''}` })),
       ),
       ...leaves
         .filter((l) => teamIds.has(l.employeeId) && l.status !== 'rejected')

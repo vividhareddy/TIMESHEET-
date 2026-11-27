@@ -1,11 +1,16 @@
 /** DEVELOPMENT ONLY — sample holiday calendars for the mock API. */
 import type { AppSettings, Holiday, OvertimePolicy, WorkCalendar } from '@/types';
 
-const h = (date: string, name: string, type: Holiday['type'] = 'public'): Holiday => ({
+const h = (date: string, name: string, type: Holiday['type'] = 'public', isOptional = false): Holiday => ({
   id: `hol-${date}-${name.slice(0, 4).toLowerCase().replace(/\W/g, '')}`,
   date,
   name,
   type,
+  isOptional,
+  isActive: true,
+  description: '',
+  createdBy: null,
+  updatedBy: null,
 });
 
 export const seedCalendars: WorkCalendar[] = [

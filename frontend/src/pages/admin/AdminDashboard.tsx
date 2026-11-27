@@ -56,7 +56,7 @@ export function AdminDashboard() {
     .slice(0, 6);
 
   const upcomingHolidays = calendars
-    .flatMap((c) => c.holidays.filter((h) => h.date >= today).map((h) => ({ ...h, calendar: c.name, country: c.country })))
+    .flatMap((c) => c.holidays.filter((h) => h.isActive && h.date >= today).map((h) => ({ ...h, calendar: c.name, country: c.country })))
     .sort((a, b) => a.date.localeCompare(b.date))
     .slice(0, 6);
 

@@ -7,7 +7,7 @@ import { addDays, rangesOverlap, sum, weekDates, weekday } from './dates.js';
 export interface CalendarLike {
   workingDays: number[];
   hoursPerDay: number;
-  holidays: Array<{ date: string; name: string; type: string }>;
+  holidays: Array<{ date: string; name: string; type: string; isActive?: boolean }>;
 }
 
 export interface EmployeeLike {
@@ -43,7 +43,7 @@ export interface PolicyLike {
   holidayApplicable: boolean;
 }
 
-export const findHoliday = (cal: CalendarLike | undefined, date: string) => cal?.holidays.find((h) => h.date === date);
+export const findHoliday = (cal: CalendarLike | undefined, date: string) => cal?.holidays.find((h) => h.date === date && h.isActive !== false);
 
 /** Scheduled by the calendar (or Mon–Fri when the employee has no calendar). Ignores holidays. */
 export const isScheduledDay = (cal: CalendarLike | undefined, date: string): boolean =>

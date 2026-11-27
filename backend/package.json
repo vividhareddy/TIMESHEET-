@@ -10,7 +10,8 @@
     "test": "vitest run",
     "migrate:dry-run": "tsx src/scripts/migratePgToMongo.ts --dry-run",
     "migrate": "tsx src/scripts/migratePgToMongo.ts",
-    "migrate:verify": "tsx src/scripts/migratePgToMongo.ts --verify"
+    "migrate:verify": "tsx src/scripts/migratePgToMongo.ts --verify",
+    "seed:holidays": "tsx src/scripts/seedHolidayCalendars.ts"
   },
   "keywords": [],
   "author": "",

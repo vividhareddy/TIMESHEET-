@@ -22,7 +22,15 @@ export function MyCalendarPage() {
 
   const events = useMemo<CalendarEvent[]>(
     () => [
-      ...(cal?.holidays ?? []).map<CalendarEvent>((h) => ({ id: h.id, date: h.date, label: h.name, tone: h.type === 'public' ? 'holiday' : 'company', detail: h.type === 'public' ? 'Public holiday' : 'Company holiday' })),
+      ...(cal?.holidays ?? [])
+        .filter((h) => h.isActive)
+        .map<CalendarEvent>((h) => ({
+          id: h.id,
+          date: h.date,
+          label: h.name,
+          tone: h.type === 'public' ? 'holiday' : 'company',
+          detail: `${h.type === 'public' ? 'Public holiday' : h.type === 'state' ? 'State holiday' : 'Company holiday'}${h.isOptional ? ' · Optional' : ''}`,
+        })),
       ...myLeaves
         .filter((l) => l.status !== 'rejected')
         .map<CalendarEvent>((l) => ({
@@ -37,7 +45,7 @@ export function MyCalendarPage() {
   );
 
   const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const upcoming = (cal?.holidays ?? []).filter((h) => h.date >= todayISO()).slice(0, 6);
+  const upcoming = (cal?.holidays ?? []).filter((h) => h.isActive && h.date >= todayISO()).slice(0, 6);
 
   return (
     <div>

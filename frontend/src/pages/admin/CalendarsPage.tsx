@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarPlus, Pencil, Plus, Save, Trash2 } from 'lucide-react';
+import { CalendarPlus, EyeOff, Pencil, Plus, Save, Trash2 } from 'lucide-react';
 import type { CountryCode, Employee, Holiday, HolidayType, ISODate, WorkCalendar } from '@/types';
 import type { CalendarInput, HolidayInput } from '@/types/api';
 import { useAppData } from '@/context/AppDataContext';
@@ -15,7 +15,7 @@ import { Button, IconButton } from '@/components/common/Button';
 import { Badge } from '@/components/common/Badge';
 import { Modal } from '@/components/common/Modal';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
-import { Field, FilterSelect, Input, Select, SearchInput } from '@/components/forms/FormControls';
+import { Field, FilterSelect, Input, Select, SearchInput, Textarea, Toggle } from '@/components/forms/FormControls';
 import { CalendarView, type CalendarEvent } from '@/components/calendar/CalendarView';
 import { DataTable, TableToolbar, type Column } from '@/components/tables/DataTable';
 
@@ -54,7 +54,15 @@ export function CalendarsPage() {
     () =>
       cal
         ? [
-            ...cal.holidays.map<CalendarEvent>((h) => ({ id: h.id, date: h.date, label: h.name, tone: h.type === 'public' ? 'holiday' : 'company', detail: ref.label(ref.holidayTypes, h.type) })),
+            ...cal.holidays
+              .filter((h) => h.isActive)
+              .map<CalendarEvent>((h) => ({
+                id: h.id,
+                date: h.date,
+                label: h.name,
+                tone: h.type === 'public' ? 'holiday' : 'company',
+                detail: `${ref.label(ref.holidayTypes, h.type)}${h.isOptional ? ' · Optional' : ''}`,
+              })),
             ...leaves
               .filter((l) => l.status !== 'rejected' && members.some((m) => m.id === l.employeeId))
               .map<CalendarEvent>((l) => ({
@@ -229,12 +237,21 @@ export function CalendarsPage() {
             />
             <ul className="max-h-[420px] divide-y divide-slate-100 overflow-y-auto">
               {holidays.map((h) => (
-                <li key={h.id} className={cn('flex items-center gap-3 px-5 py-2.5', h.date < todayISO() && 'opacity-60')}>
+                <li key={h.id} className={cn('flex items-center gap-3 px-5 py-2.5', (h.date < todayISO() || !h.isActive) && 'opacity-60')}>
                   <div className="w-24 shrink-0 text-xs text-slate-500">{formatDate(h.date, { weekday: 'short', day: 'numeric', month: 'short' })}</div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-slate-800">{h.name}</p>
-                    <Badge tone={h.type === 'public' ? 'amber' : 'slate'} className="mt-0.5">{ref.label(ref.holidayTypes, h.type)}</Badge>
+                    <div className="mt-0.5 flex flex-wrap gap-1.5">
+                      <Badge tone={h.type === 'public' ? 'amber' : 'slate'}>{ref.label(ref.holidayTypes, h.type)}</Badge>
+                      {h.isOptional && <Badge tone="blue">Optional</Badge>}
+                      {!h.isActive && <Badge tone="slate">Inactive</Badge>}
+                    </div>
                   </div>
+                  <IconButton
+                    icon={EyeOff}
+                    label={h.isActive ? 'Deactivate holiday' : 'Reactivate holiday'}
+                    onClick={() => run(() => saveHoliday(cal.id, { date: h.date, name: h.name, type: h.type, description: h.description, isOptional: h.isOptional, isActive: !h.isActive }, h.id), { title: h.isActive ? 'Holiday deactivated' : 'Holiday reactivated', message: h.name })}
+                  />
                   <IconButton icon={Pencil} label="Edit holiday" onClick={() => setEditingHoliday(h)} />
                   <IconButton icon={Trash2} label="Delete holiday" tone="danger" onClick={() => setDeleting(h)} />
                 </li>
@@ -368,14 +385,18 @@ function HolidayModal({
   onClose: () => void;
   onSave: (h: HolidayInput) => Promise<void>;
 }) {
-  const [form, setForm] = useState<HolidayInput>({ date: todayISO(), name: '', type: 'public' });
+  const [form, setForm] = useState<HolidayInput>({ date: todayISO(), name: '', type: 'public', isOptional: false, isActive: true, description: '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const { run } = useAsyncAction();
 
   useEffect(() => {
     if (open) {
-      setForm(holiday ? { date: holiday.date, name: holiday.name, type: holiday.type } : { date: presetDate ?? todayISO(), name: '', type: holidayTypes[0]?.value ?? 'public' });
+      setForm(
+        holiday
+          ? { date: holiday.date, name: holiday.name, type: holiday.type, isOptional: holiday.isOptional, isActive: holiday.isActive, description: holiday.description }
+          : { date: presetDate ?? todayISO(), name: '', type: holidayTypes[0]?.value ?? 'public', isOptional: false, isActive: true, description: '' },
+      );
       setErrors({});
     }
   }, [open, holiday, presetDate, holidayTypes]);
@@ -421,6 +442,15 @@ function HolidayModal({
             {holidayTypes.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
           </Select>
         </Field>
+        <Field label="Description" error={errors.description} hint="Optional — shown to employees on the calendar.">
+          <Textarea rows={2} maxLength={500} value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} />
+        </Field>
+        <Toggle
+          checked={form.isOptional}
+          onChange={(v) => setForm((f) => ({ ...f, isOptional: v }))}
+          label="Optional holiday"
+          description="Employees may choose whether to take this day off (e.g. a floater holiday)."
+        />
       </div>
     </Modal>
   );

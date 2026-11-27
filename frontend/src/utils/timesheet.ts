@@ -19,7 +19,7 @@ import { sum } from './format';
 // ------------------------------------------------------------- Calendar math
 
 export function findHoliday(calendar: WorkCalendar | undefined, date: ISODate): Holiday | undefined {
-  return calendar?.holidays.find((h) => h.date === date);
+  return calendar?.holidays.find((h) => h.date === date && h.isActive !== false);
 }
 
 export function isWorkingDay(calendar: WorkCalendar | undefined, date: ISODate): boolean {

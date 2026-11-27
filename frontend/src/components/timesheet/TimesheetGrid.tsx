@@ -4,7 +4,7 @@ import type { Allocation, EntryType, TimesheetEntry, TimesheetTask } from '@/typ
 import type { DayExpectation } from '@/utils/timesheet';
 import { dailyTotals, ENTRY_TYPE_LABEL, entryTotal, isEntryLocked } from '@/utils/timesheet';
 import { DAY_SHORT, formatDate, formatShort } from '@/utils/date';
-import { cn, formatHours, percent, sum } from '@/utils/format';
+import { cn, formatHours, percent, roundToIncrement, sum } from '@/utils/format';
 import { useLookups } from '@/hooks/useLookups';
 import { useToast } from '@/context/ToastContext';
 import { StatusBadge } from '@/components/common/Badge';
@@ -25,6 +25,7 @@ interface TimesheetGridProps {
   showWeekend: boolean;
   allowWeekendEntry: boolean;
   dailyThreshold: number;
+  increment: number;
   /** Preview hours for a day marked "Half day" — the server recomputes the authoritative value on save. */
   halfDayHours: number;
   readOnly?: boolean;
@@ -43,6 +44,7 @@ export function TimesheetGrid({
   showWeekend,
   allowWeekendEntry,
   dailyThreshold,
+  increment,
   halfDayHours,
   readOnly,
   invalidDescriptions,
@@ -67,17 +69,19 @@ export function TimesheetGrid({
 
   const update = (pid: string, patch: (e: TimesheetEntry) => TimesheetEntry) => onChange(entries.map((e) => (e.projectId === pid ? patch(e) : e)));
 
-  /** Hours are always derived from tasks — the single source of a day's hours (half_day/leave/holiday
-   * still override, exactly as before; tasks simply don't apply on those days). */
-  const hoursFromTasks = (entryTypes: EntryType[], tasks: TimesheetTask[]): number[] =>
-    entryTypes.map((type, i) => {
-      if (type === 'half_day') return halfDayHours; // preview only; server is authoritative
-      if (type === 'leave' || type === 'holiday') return 0; // tracked separately; no project hours that day
-      return sum(tasks.filter((t) => t.day === i).map((t) => t.hoursSpent));
+  const setHour = (pid: string, i: number, raw: string, commit = false) => {
+    let v = raw === '' ? 0 : Number(raw);
+    if (!Number.isFinite(v) || v < 0) v = 0;
+    if (v > 24) v = 24;
+    if (commit) v = roundToIncrement(v, increment);
+    update(pid, (e) => {
+      const hours = [...e.hours];
+      hours[i] = v;
+      return { ...e, hours };
     });
+  };
 
-  const setTasks = (pid: string, tasks: TimesheetTask[]) =>
-    update(pid, (e) => ({ ...e, tasks, hours: hoursFromTasks(e.entryTypes?.length === 7 ? e.entryTypes : defaultEntryTypes(), tasks) }));
+  const setTasks = (pid: string, tasks: TimesheetTask[]) => update(pid, (e) => ({ ...e, tasks }));
 
   const setType = (pid: string, i: number, type: EntryType) => {
     // Checked immediately, per project, before the selection is ever applied — the server re-checks
@@ -89,9 +93,12 @@ export function TimesheetGrid({
     update(pid, (e) => {
       const entryTypes = [...(e.entryTypes?.length === 7 ? e.entryTypes : defaultEntryTypes())];
       entryTypes[i] = type;
+      const hours = [...e.hours];
+      if (type === 'half_day') hours[i] = halfDayHours; // preview only; server is authoritative
+      else if (type === 'leave' || type === 'holiday') hours[i] = 0; // tracked separately; no project hours that day
       // Tasks only exist on regular/overtime days — switching a day away drops that day's tasks.
       const tasks = type === 'regular' || type === 'overtime' ? e.tasks : e.tasks.filter((t) => t.day !== i);
-      return { ...e, entryTypes, tasks, hours: hoursFromTasks(entryTypes, tasks) };
+      return { ...e, entryTypes, hours, tasks };
     });
   };
 
@@ -186,14 +193,29 @@ export function TimesheetGrid({
                     const disabled = locked || (weekend && !allowWeekendEntry);
                     const value = e.hours[i] ?? 0;
                     const type = e.entryTypes?.[i] ?? 'regular';
+                    const hoursDisabled = disabled || type === 'half_day' || type === 'leave' || type === 'holiday';
                     return (
                       <td key={i} className={cn('px-1.5 py-2.5 text-center', (weekend || d.holiday) && 'bg-slate-50')}>
-                        <div
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min={0}
+                          max={24}
+                          step={increment}
+                          disabled={hoursDisabled}
                           aria-label={`${p?.name} ${DAY_SHORT[i]} hours`}
-                          className="flex h-9 w-full min-w-[52px] max-w-[68px] items-center justify-center rounded-md border border-transparent bg-transparent text-sm tabular-nums text-slate-600"
-                        >
-                          {value > 0 ? formatHours(value, false) : <span className="text-slate-300">–</span>}
-                        </div>
+                          value={value === 0 ? '' : value}
+                          placeholder="0"
+                          onChange={(ev) => setHour(e.projectId, i, ev.target.value)}
+                          onBlur={(ev) => setHour(e.projectId, i, ev.target.value, true)}
+                          className={cn(
+                            'no-spin h-9 w-full min-w-[52px] max-w-[68px] rounded-md border text-center text-sm tabular-nums transition-colors focus:outline-none focus:ring-2',
+                            hoursDisabled
+                              ? 'cursor-not-allowed border-transparent bg-transparent text-slate-600'
+                              : 'border-slate-300 bg-white text-slate-800 focus:border-brand-500 focus:ring-brand-500/20',
+                            !hoursDisabled && value % increment !== 0 && 'border-amber-400',
+                          )}
+                        />
                         <select
                           disabled={disabled}
                           aria-label={`${p?.name} ${DAY_SHORT[i]} entry type`}

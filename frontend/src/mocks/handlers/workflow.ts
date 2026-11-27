@@ -124,12 +124,13 @@ function saveOwnTimesheet(user: Employee, body: SaveTimesheetRequest, submit: bo
     const prev = existing?.entries.find((e) => e.projectId === input.projectId);
     if (prev && isEntryLocked(prev.status)) return prev; // locked entries are never changed by the employee
     const entryTypes = validateEntryTypes(input.entryTypes);
-    // Tasks only exist on regular/overtime days — switching a day away drops that day's tasks.
+    // Tasks describe the work done (and still drive progress reporting) but no longer determine the
+    // hours — the employee enters hours directly. A task on a day that isn't regular/overtime is dropped.
     const tasks = validateTasks(input.tasks).filter((t) => entryTypes[t.day] === 'regular' || entryTypes[t.day] === 'overtime');
-    const hours = entryTypes.map((type, i) => {
-      if (type === 'half_day') return halfDay; // server-computed, never trusts the client's value
-      if (type === 'leave' || type === 'holiday') return 0; // tracked separately; no project hours that day
-      return sum(tasks.filter((t) => t.day === i).map((t) => t.hoursSpent));
+    const hours = validateHours(input.hours, settings.hourIncrement).map((h, i) => {
+      if (entryTypes[i] === 'half_day') return halfDay; // server-computed, never trusts the client's value
+      if (entryTypes[i] === 'leave' || entryTypes[i] === 'holiday') return 0; // tracked separately; no project hours that day
+      return h;
     });
     if (!settings.allowWeekendEntry && hours[5] + hours[6] > 0) throw badRequest('Weekend entries are not allowed by your organisation.');
     // Deprecated: no longer written from the client. Old stored text is carried over untouched.

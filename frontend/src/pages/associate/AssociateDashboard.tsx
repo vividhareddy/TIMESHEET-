@@ -34,7 +34,7 @@ export function AssociateDashboard() {
     .map((w) => ({ label: formatDate(w, { month: 'short', day: 'numeric' }), value: timesheetTotal(timesheets.find((t) => t.employeeId === user.id && t.weekStart === w)), secondary: sum(allocationsForWeek(allocations, user.id, w).map((a) => a.weeklyHours)) }));
 
   const upcoming = [
-    ...(cal?.holidays ?? []).filter((h) => h.date >= todayISO()).slice(0, 4).map((h) => ({ date: h.date, label: h.name, kind: 'Holiday' })),
+    ...(cal?.holidays ?? []).filter((h) => h.isActive && h.date >= todayISO()).slice(0, 4).map((h) => ({ date: h.date, label: h.name, kind: 'Holiday' })),
     ...leaves.filter((l) => l.employeeId === user.id && l.date >= todayISO() && l.status !== 'rejected').map((l) => ({ date: l.date, label: `${l.duration === 'full' ? 'Full day' : 'Half day'} leave`, kind: l.status === 'approved' ? 'Approved' : 'Pending' })),
   ]
     .sort((a, b) => a.date.localeCompare(b.date))
