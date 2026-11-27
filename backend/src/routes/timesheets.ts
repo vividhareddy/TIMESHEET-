@@ -223,17 +223,16 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
         const prev = existing.entries.find((e) => e.projectId === projectId);
         if (prev && isEntryLocked(prev.status)) return prev; // locked entries are never changed by the employee
         const entryTypes = validateEntryTypes(input.entryTypes);
-        // Tasks are the sole source of a day's hours; a task on a day that isn't regular/overtime
+        // Tasks describe the work done (and still drive progress reporting) but no longer determine the
+        // hours — the employee enters hours directly again. A task on a day that isn't regular/overtime
         // (e.g. the day was switched to leave after the task was added) is dropped, never rejected.
         const tasks = validateTasks(input.tasks, submit && settings.requireDescription).filter(
           (t) => entryTypes[t.day] === 'regular' || entryTypes[t.day] === 'overtime',
         );
-        const hours = dates.map((_d, i) => {
+        const hours = validateHours(input.hours, settings.hourIncrement).map((h, i) => {
           if (entryTypes[i] === 'half_day') return halfDay; // server-computed, never trusts the client's value
           if (entryTypes[i] === 'leave' || entryTypes[i] === 'holiday') return 0; // tracked separately; no project hours that day
-          const total = sum(tasks.filter((t) => t.day === i).map((t) => t.hoursSpent));
-          if (total > 24) throw new HttpError(400, 'A day cannot exceed 24 hours in total.');
-          return total;
+          return h;
         });
         // Project-level overtime acceptance, re-checked on every save (not just once on the frontend) —
         // it may have changed since an 'overtime' entry was first saved, so this is never trusted as settled.
