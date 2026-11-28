@@ -10,8 +10,8 @@ import {
 } from './models/requests.js';
 import { WorkProgressModel, workProgressValidator } from './models/workProgress.js';
 import {
-  LeaveType, LeavePolicy, LeaveBalance, LeaveBalanceTransaction,
-  leaveTypeValidator, leavePolicyValidator, leaveBalanceValidator, leaveBalanceTransactionValidator,
+  LeaveType, LeaveBalance, LeaveBalanceTransaction,
+  leaveTypeValidator, leaveBalanceValidator, leaveBalanceTransactionValidator,
 } from './models/leave.js';
 
 /** Every collection the API owns, with the server-side ($jsonSchema) validator MongoDB enforces on writes. */
@@ -32,7 +32,6 @@ export const COLLECTIONS: Array<{ model: Model<any>; validator?: Record<string, 
   { model: RevokedToken, validator: revokedTokenValidator },
   { model: WorkProgressModel, validator: workProgressValidator },
   { model: LeaveType, validator: leaveTypeValidator },
-  { model: LeavePolicy, validator: leavePolicyValidator },
   { model: LeaveBalance, validator: leaveBalanceValidator },
   { model: LeaveBalanceTransaction, validator: leaveBalanceTransactionValidator },
   { model: SystemFlag },

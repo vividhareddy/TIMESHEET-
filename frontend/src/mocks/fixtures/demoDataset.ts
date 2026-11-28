@@ -300,7 +300,6 @@ export function buildSampleDatabase(): MockDatabase {
     timesheets,
     leaves,
     leaveTypes,
-    leavePolicies: [],
     leaveBalances: [],
     leaveBalanceTransactions: [],
     overtime,

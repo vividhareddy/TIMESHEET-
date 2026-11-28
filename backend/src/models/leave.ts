@@ -1,10 +1,10 @@
 /**
  * Leave management configuration and balances. `LeaveRequestModel` (models/requests.ts) remains the
- * one record of who is on leave which day — these collections add the type/policy/balance layer on
- * top of it; nothing here duplicates the day-level working/holiday calculation already in lib/workCalc.ts.
+ * one record of who is on leave which day — these collections add the type/balance layer on top of
+ * it; nothing here duplicates the day-level working/holiday calculation already in lib/workCalc.ts.
  */
 import { Schema, model, type InferSchemaType } from 'mongoose';
-import { COUNTRIES, js, jsonSchema, uuidId } from './common.js';
+import { js, jsonSchema, uuidId } from './common.js';
 
 // -------------------------------------------------------------- leave types
 
@@ -17,7 +17,6 @@ const leaveTypeSchema = new Schema(
     /** Short code shown on balance cards, e.g. "CL", "SL". Unique per organisation. */
     code: { type: String, required: true, trim: true, uppercase: true, maxlength: 10 },
     description: { type: String, trim: true, maxlength: 500, default: '' },
-    /** Default annual entitlement in days; a LeavePolicy may override this for a given country. */
     annualEntitlement: { type: Number, required: true, min: 0, max: 365 },
     allowHalfDay: { type: Boolean, required: true, default: true },
     requireDocument: { type: Boolean, required: true, default: false },
@@ -50,48 +49,6 @@ export const leaveTypeValidator = jsonSchema(['organisationId', 'name', 'code', 
   updatedBy: js.nullableString,
 });
 
-// ------------------------------------------------------------ leave policies
-
-export const CREDIT_FREQUENCIES = ['monthly', 'annual'] as const;
-
-/** How a leave type is granted to a given country: entitlement, crediting and carry-forward, from an effective date. */
-const leavePolicySchema = new Schema(
-  {
-    _id: uuidId,
-    organisationId: { type: String, required: true, ref: 'Organisation' },
-    leaveTypeId: { type: String, required: true, ref: 'LeaveType' },
-    country: { type: String, required: true, enum: COUNTRIES },
-    entitlement: { type: Number, required: true, min: 0, max: 365 },
-    creditFrequency: { type: String, required: true, enum: CREDIT_FREQUENCIES, default: 'annual' },
-    maxBalance: { type: Number, default: null, min: 0, max: 365 },
-    allowCarryForward: { type: Boolean, required: true, default: false },
-    maxCarryForward: { type: Number, required: true, default: 0, min: 0, max: 365 },
-    effectiveDate: { type: String, required: true },
-    isActive: { type: Boolean, required: true, default: true },
-    createdBy: { type: String, ref: 'Employee', default: null },
-    updatedBy: { type: String, ref: 'Employee', default: null },
-  },
-  { collection: 'leave_policies', timestamps: true },
-);
-leavePolicySchema.index({ organisationId: 1, leaveTypeId: 1, country: 1, effectiveDate: -1 }, { name: 'leave_policies_lookup_idx' });
-
-export type LeavePolicyDoc = InferSchemaType<typeof leavePolicySchema>;
-export const LeavePolicy = model('LeavePolicy', leavePolicySchema);
-export const leavePolicyValidator = jsonSchema(['organisationId', 'leaveTypeId', 'country', 'entitlement', 'creditFrequency', 'allowCarryForward', 'maxCarryForward', 'effectiveDate', 'isActive'], {
-  organisationId: js.string,
-  leaveTypeId: js.string,
-  country: js.enum(COUNTRIES),
-  entitlement: js.number(0, 365),
-  creditFrequency: js.enum(CREDIT_FREQUENCIES),
-  maxBalance: { bsonType: ['number', 'null'], minimum: 0, maximum: 365 },
-  allowCarryForward: js.bool,
-  maxCarryForward: js.number(0, 365),
-  effectiveDate: js.isoDate,
-  isActive: js.bool,
-  createdBy: js.nullableString,
-  updatedBy: js.nullableString,
-});
-
 // ----------------------------------------------------------- leave balances
 
 /** One employee's running balance for one leave type in one calendar year. */
@@ -102,7 +59,7 @@ const leaveBalanceSchema = new Schema(
     employeeId: { type: String, required: true, ref: 'Employee' },
     leaveTypeId: { type: String, required: true, ref: 'LeaveType' },
     year: { type: Number, required: true },
-    /** Snapshot of the resolved entitlement for this employee/year (policy or type default). */
+    /** Snapshot of the leave type's entitlement at the time this employee/year balance was created. */
     entitlement: { type: Number, required: true, default: 0, min: 0 },
     carriedForward: { type: Number, required: true, default: 0, min: 0 },
     /** Days used by approved requests. */

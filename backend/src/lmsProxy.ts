@@ -1,19 +1,28 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { NextFunction, Request, Response } from 'express';
 import { config } from './config.js';
 
 /**
- * Serves the ShimentoX LMS (a separate Python server) under /lms on this server's port, so the whole application
- * runs on one port. The Python server listens on loopback only (LMS_INTERNAL_PORT); this proxy strips the /lms
- * prefix before forwarding, and the LMS adds it back to the addresses it hands the browser (LMS_BASE_PATH).
+ * Serves the ShimentoX LMS under /lms on this server's port, so the whole application runs on one origin.
+ * Requests are forwarded to config.lms.upstreamUrl — by default the loopback child process this server
+ * spawns itself (see startLms), or the LMS's own deployment when it runs as a separate service. This proxy
+ * strips the /lms prefix before forwarding, and the LMS adds it back to the addresses it hands the browser
+ * (LMS_BASE_PATH).
  */
 export const LMS_MOUNT = '/lms';
 
 const lmsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../lms');
 const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer']);
+
+/** config.lms.upstreamUrl, parsed once: which transport/host/port the proxy and the readiness probe target. */
+function upstreamTarget() {
+  const u = new URL(config.lms.upstreamUrl);
+  return { transport: u.protocol === 'https:' ? https : http, host: u.hostname, port: Number(u.port) || (u.protocol === 'https:' ? 443 : 80) };
+}
 
 let child: ChildProcess | undefined;
 
@@ -38,8 +47,9 @@ export function lmsProxy(req: Request, res: Response, next: NextFunction): void 
   headers['x-forwarded-proto'] = req.protocol;
   headers['x-forwarded-prefix'] = LMS_MOUNT;
 
-  const upstream = http.request(
-    { host: '127.0.0.1', port: config.lms.internalPort, method: req.method, path: url.slice(LMS_MOUNT.length), headers },
+  const { transport, host, port } = upstreamTarget();
+  const upstream = transport.request(
+    { host, port, method: req.method, path: url.slice(LMS_MOUNT.length), headers },
     (upstreamRes) => {
       const outHeaders: http.OutgoingHttpHeaders = {};
       for (const [name, value] of Object.entries(upstreamRes.headers)) {
@@ -82,7 +92,7 @@ function lmsResponding(): Promise<boolean> {
  */
 export async function startLms(): Promise<void> {
   if (!config.lms.autostart) {
-    console.log(`[lms] LMS_AUTOSTART=0: expecting the LMS on 127.0.0.1:${config.lms.internalPort}, served at ${LMS_MOUNT}/.`);
+    console.log(`[lms] LMS_AUTOSTART=0: forwarding ${LMS_MOUNT}/ to ${config.lms.upstreamUrl}.`);
     return;
   }
   if (await lmsResponding()) {

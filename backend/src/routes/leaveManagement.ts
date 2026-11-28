@@ -1,20 +1,18 @@
 /**
- * Leave type catalogue, country policies, and employee leave balances (the configuration/bookkeeping
- * layer around the day-level leave requests in routes/leave.ts). Reads: any signed-in user, scoped to
- * what they may see (same visibleEmployeeIds rule used by leave requests and timesheets). Writes to
- * types/policies: administrators only. Manual balance adjustments: administrators only.
+ * Leave type catalogue and employee leave balances (the configuration/bookkeeping layer around the
+ * day-level leave requests in routes/leave.ts). Reads: any signed-in user, scoped to what they may see
+ * (same visibleEmployeeIds rule used by leave requests and timesheets). Writes to types and manual
+ * balance adjustments: administrators only.
  */
 import { Router } from 'express';
 import { withTransaction } from '../mongo.js';
 import { currentUser, requireAuth, requireRole } from '../auth.js';
-import { HttpError, assertId, assertValid, isISODate, str, uniqueViolation } from '../http.js';
-import { loadLeaveTypes, toLeaveType, loadLeavePolicies, toLeavePolicy, loadLeaveBalances, loadLeaveBalanceTransactions } from '../data.js';
-import { LeaveType, LeavePolicy, CREDIT_FREQUENCIES } from '../models/leave.js';
+import { HttpError, assertId, assertValid, str, uniqueViolation } from '../http.js';
+import { loadLeaveTypes, toLeaveType, loadLeaveBalances, loadLeaveBalanceTransactions } from '../data.js';
+import { LeaveType } from '../models/leave.js';
 import { EmployeeModel } from '../models/employee.js';
-import { COUNTRIES, type Country } from '../models/common.js';
 import { directReportIds } from '../scope.js';
 import { applyLeaveBalanceChange, ensureLeaveBalance } from '../lib/leaveBalance.js';
-import { todayISO } from '../lib/dates.js';
 
 export const leaveTypesRouter = Router();
 leaveTypesRouter.use(requireAuth);
@@ -75,61 +73,6 @@ leaveTypesRouter.put('/:id', requireRole('admin'), async (req, res) => {
     .catch((err) => Promise.reject(duplicateLeaveType(err)));
   if (!doc) throw new HttpError(404, 'Leave type not found.');
   res.json(toLeaveType(doc as Parameters<typeof toLeaveType>[0]));
-});
-
-// ------------------------------------------------------------ leave policies
-
-export const leavePoliciesRouter = Router();
-leavePoliciesRouter.use(requireAuth);
-
-function validateLeavePolicy(body: unknown) {
-  const b = (body ?? {}) as Record<string, unknown>;
-  const errors: Record<string, string> = {};
-  const leaveTypeId = str(b.leaveTypeId);
-  const country = str(b.country);
-  const entitlement = Number(b.entitlement);
-  const creditFrequency = str(b.creditFrequency) || 'annual';
-  const maxBalanceRaw = b.maxBalance;
-  const maxBalance = maxBalanceRaw === null || maxBalanceRaw === undefined || maxBalanceRaw === '' ? null : Number(maxBalanceRaw);
-  const allowCarryForward = b.allowCarryForward === true;
-  const maxCarryForward = Number(b.maxCarryForward ?? 0);
-  const effectiveDate = str(b.effectiveDate) || todayISO();
-  const isActive = b.isActive !== false;
-  if (!leaveTypeId) errors.leaveTypeId = 'Select a leave type.';
-  if (!(COUNTRIES as readonly string[]).includes(country)) errors.country = 'Select a country.';
-  if (!(entitlement >= 0 && entitlement <= 365)) errors.entitlement = 'Enter a number of days between 0 and 365.';
-  if (!(CREDIT_FREQUENCIES as readonly string[]).includes(creditFrequency)) errors.creditFrequency = 'Select monthly or annual.';
-  if (maxBalance !== null && !(maxBalance >= 0 && maxBalance <= 365)) errors.maxBalance = 'Enter a number of days between 0 and 365, or leave blank.';
-  if (!(maxCarryForward >= 0 && maxCarryForward <= 365)) errors.maxCarryForward = 'Enter a number of days between 0 and 365.';
-  if (!isISODate(effectiveDate)) errors.effectiveDate = 'Enter a valid date.';
-  assertValid(errors);
-  return { leaveTypeId, country: country as Country, entitlement, creditFrequency: creditFrequency as 'monthly' | 'annual', maxBalance, allowCarryForward, maxCarryForward, effectiveDate, isActive };
-}
-
-leavePoliciesRouter.get('/', async (_req, res) => {
-  res.json(await loadLeavePolicies(currentUser(res).organisationId));
-});
-
-leavePoliciesRouter.post('/', requireRole('admin'), async (req, res) => {
-  const user = currentUser(res);
-  const p = validateLeavePolicy(req.body);
-  const leaveType = await LeaveType.findOne({ organisationId: user.organisationId, _id: p.leaveTypeId }).lean();
-  if (!leaveType) throw new HttpError(400, 'Unknown leave type.', { leaveTypeId: 'Unknown leave type.' });
-  const doc = await LeavePolicy.create({ organisationId: user.organisationId, ...p, createdBy: user.id, updatedBy: user.id });
-  res.status(201).json(toLeavePolicy(doc.toObject() as Parameters<typeof toLeavePolicy>[0]));
-});
-
-leavePoliciesRouter.put('/:id', requireRole('admin'), async (req, res) => {
-  const user = currentUser(res);
-  const id = assertId(req.params.id, 'Leave policy');
-  const p = validateLeavePolicy(req.body);
-  const doc = await LeavePolicy.findOneAndUpdate(
-    { organisationId: user.organisationId, _id: id },
-    { $set: { ...p, updatedBy: user.id } },
-    { returnDocument: 'after', runValidators: true },
-  ).lean();
-  if (!doc) throw new HttpError(404, 'Leave policy not found.');
-  res.json(toLeavePolicy(doc as Parameters<typeof toLeavePolicy>[0]));
 });
 
 // ----------------------------------------------------------- leave balances

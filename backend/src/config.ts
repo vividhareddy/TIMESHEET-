@@ -48,8 +48,15 @@ export const config = {
     /** The LMS portal ("My LMS" in the sidebar). This server proxies it under /lms on its own port. */
     url: trimSlash(process.env.LMS_URL || `${trimSlash(process.env.APP_PUBLIC_URL || corsOrigin)}/lms`),
 
-    /** Loopback-only port the Python LMS listens on behind the /lms proxy. Browsers never use it directly. */
+    /** Loopback-only port the Python LMS listens on behind the /lms proxy when this server starts it itself. */
     internalPort: Number(process.env.LMS_INTERNAL_PORT) || 5007,
+
+    /**
+     * Where the /lms proxy actually forwards requests. Defaults to the loopback child process this server
+     * spawns itself; set LMS_UPSTREAM_URL (e.g. to the LMS's own Cloud Run URL) when it runs as a separate
+     * deployment instead (together with LMS_AUTOSTART=0, since there is then no local process to start).
+     */
+    upstreamUrl: process.env.LMS_UPSTREAM_URL || `http://127.0.0.1:${Number(process.env.LMS_INTERNAL_PORT) || 5007}`,
 
     /** Start the Python LMS together with this server (LMS_AUTOSTART=0 when it is run separately). */
     autostart: process.env.LMS_AUTOSTART !== '0',

@@ -14,7 +14,6 @@ export { approvalService } from './approvalService';
 export { calendarService } from './calendarService';
 export { leaveService } from './leaveService';
 export { leaveTypeService } from './leaveTypeService';
-export { leavePolicyService } from './leavePolicyService';
 export { leaveBalanceService } from './leaveBalanceService';
 export { overtimeService } from './overtimeService';
 export { reportService } from './reportService';

@@ -13,7 +13,6 @@ import type {
   EmployeeStatus,
   ISODate,
   LeaveBalance,
-  LeavePolicy,
   LeaveRequest,
   LeaveType,
   OvertimePolicy,
@@ -34,7 +33,6 @@ import type {
   HolidayInput,
   LeaveApplyRequest,
   LeaveBalanceAdjustInput,
-  LeavePolicyInput,
   LeaveTypeInput,
   OvertimeCreateRequest,
   ProjectInput,
@@ -47,7 +45,6 @@ import {
   calendarService,
   employeeService,
   leaveBalanceService,
-  leavePolicyService,
   leaveService,
   leaveTypeService,
   lookupService,
@@ -73,7 +70,6 @@ export interface AppData {
   timesheets: Timesheet[];
   leaves: LeaveRequest[];
   leaveTypes: LeaveType[];
-  leavePolicies: LeavePolicy[];
   leaveBalances: LeaveBalance[];
   overtime: OvertimeRequest[];
 }
@@ -91,7 +87,6 @@ const RAW_LOADERS: { [K in Collection]: () => Promise<AppData[K]> } = {
   timesheets: () => timesheetService.list(),
   leaves: leaveService.list,
   leaveTypes: leaveTypeService.list,
-  leavePolicies: leavePolicyService.list,
   leaveBalances: () => leaveBalanceService.list(new Date().getFullYear()),
   overtime: overtimeService.list,
 };
@@ -103,7 +98,6 @@ const MODULE_LABELS: Partial<Record<Collection, string>> = {
   timesheets: 'Timesheets',
   leaves: 'Leave',
   leaveTypes: 'Leave types',
-  leavePolicies: 'Leave policies',
   leaveBalances: 'Leave balances',
   overtime: 'Overtime',
 };
@@ -176,8 +170,6 @@ interface AppDataApi extends AppData {
   cancelApprovedLeave(id: string, comment: string): Promise<void>;
   createLeaveType(input: LeaveTypeInput): Promise<LeaveType>;
   updateLeaveType(id: string, input: LeaveTypeInput): Promise<void>;
-  createLeavePolicy(input: LeavePolicyInput): Promise<LeavePolicy>;
-  updateLeavePolicy(id: string, input: LeavePolicyInput): Promise<void>;
   adjustLeaveBalance(input: LeaveBalanceAdjustInput): Promise<void>;
   requestOvertime(body: OvertimeCreateRequest): Promise<void>;
   reviewOvertime(id: string, status: Exclude<RequestStatus, 'pending'>, comment?: string): Promise<void>;
@@ -368,15 +360,6 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       async updateLeaveType(id: string, input: LeaveTypeInput) {
         const saved = await leaveTypeService.update(id, input);
         patch('leaveTypes', (l) => upsert(l, saved));
-      },
-      async createLeavePolicy(input: LeavePolicyInput) {
-        const saved = await leavePolicyService.create(input);
-        patch('leavePolicies', (l) => upsert(l, saved));
-        return saved;
-      },
-      async updateLeavePolicy(id: string, input: LeavePolicyInput) {
-        const saved = await leavePolicyService.update(id, input);
-        patch('leavePolicies', (l) => upsert(l, saved));
       },
       async adjustLeaveBalance(input: LeaveBalanceAdjustInput) {
         await leaveBalanceService.adjust(input);

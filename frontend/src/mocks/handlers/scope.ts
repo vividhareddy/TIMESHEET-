@@ -1,5 +1,5 @@
 /** Row-level visibility rules — the backend must enforce the same rules. */
-import type { Employee, LeaveBalance, LeaveRequest, LeaveType } from '@/types';
+import type { Employee, LeaveBalance, LeaveRequest } from '@/types';
 import { todayISO } from '@/utils/date';
 import { newId, notFound } from '../http';
 import { mockDb } from '../db';
@@ -53,14 +53,6 @@ export function leaveTeammateIds(user: Employee, from: string, to: string): Set<
 export const mockAvailable = (b: Pick<LeaveBalance, 'entitlement' | 'carriedForward' | 'used' | 'pending' | 'adjusted'>) =>
   Math.round((b.entitlement + b.carriedForward - b.used - b.pending + b.adjusted) * 100) / 100;
 
-function resolveMockEntitlement(type: LeaveType, country: string, asOf: string): { entitlement: number; allowCarryForward: boolean; maxCarryForward: number } {
-  const applicable = db()
-    .leavePolicies.filter((p) => p.isActive && p.leaveTypeId === type.id && p.country === country && p.effectiveDate <= asOf)
-    .sort((a, b) => b.effectiveDate.localeCompare(a.effectiveDate))[0];
-  if (applicable) return { entitlement: applicable.entitlement, allowCarryForward: applicable.allowCarryForward, maxCarryForward: applicable.maxCarryForward };
-  return { entitlement: type.annualEntitlement, allowCarryForward: false, maxCarryForward: 0 };
-}
-
 /** Gets (or lazily creates, with any carry-forward resolved) an employee/type/year balance. */
 export function ensureMockBalance(employeeId: string, leaveTypeId: string, year: number): LeaveBalance {
   const existing = db().leaveBalances.find((b) => b.employeeId === employeeId && b.leaveTypeId === leaveTypeId && b.year === year);
@@ -69,13 +61,12 @@ export function ensureMockBalance(employeeId: string, leaveTypeId: string, year:
   if (!type) throw notFound('Leave type');
   const emp = db().employees.find((e) => e.id === employeeId);
   if (!emp) throw notFound('Employee');
-  const resolved = resolveMockEntitlement(type, emp.country, `${year}-12-31`);
   let carriedForward = 0;
-  if (resolved.allowCarryForward) {
+  if (type.allowCarryForward) {
     const prior = db().leaveBalances.find((b) => b.employeeId === employeeId && b.leaveTypeId === leaveTypeId && b.year === year - 1);
-    if (prior) carriedForward = Math.max(0, Math.min(mockAvailable(prior), resolved.maxCarryForward));
+    if (prior) carriedForward = Math.max(0, Math.min(mockAvailable(prior), type.maxCarryForward));
   }
-  const bal: LeaveBalance = { id: newId('bal'), employeeId, leaveTypeId, year, entitlement: resolved.entitlement, carriedForward, used: 0, pending: 0, adjusted: 0, available: 0 };
+  const bal: LeaveBalance = { id: newId('bal'), employeeId, leaveTypeId, year, entitlement: type.annualEntitlement, carriedForward, used: 0, pending: 0, adjusted: 0, available: 0 };
   bal.available = mockAvailable(bal);
   db().leaveBalances.push(bal);
   return bal;

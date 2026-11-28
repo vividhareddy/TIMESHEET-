@@ -210,23 +210,6 @@ export interface LeaveType {
   updatedBy?: string;
 }
 
-export type LeaveCreditFrequency = 'monthly' | 'annual';
-
-export interface LeavePolicy {
-  id: string;
-  leaveTypeId: string;
-  country: CountryCode;
-  entitlement: number;
-  creditFrequency: LeaveCreditFrequency;
-  maxBalance: number | null;
-  allowCarryForward: boolean;
-  maxCarryForward: number;
-  effectiveDate: ISODate;
-  isActive: boolean;
-  createdBy?: string;
-  updatedBy?: string;
-}
-
 export interface LeaveBalance {
   id: string;
   employeeId: string;

@@ -30,7 +30,9 @@ def main():
     load_env(Path(__file__).resolve().parent / '.env')
     parser = argparse.ArgumentParser(description='ShimentoX LMS server')
     parser.add_argument('--port', type=int, default=int(os.environ.get('PORT', '5007')))
-    parser.add_argument('--host', default='127.0.0.1')
+    # 0.0.0.0 so a standalone deployment (e.g. Cloud Run) is reachable; the timesheet server always passes
+    # --host 127.0.0.1 explicitly when it spawns this as a local child process, so that path is unaffected.
+    parser.add_argument('--host', default=os.environ.get('HOST', '0.0.0.0'))
     parser.add_argument('--init-db', action='store_true')
     parser.add_argument('--open', action='store_true', help='Open the portal in the default browser after startup')
     args = parser.parse_args()

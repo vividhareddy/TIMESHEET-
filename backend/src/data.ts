@@ -4,7 +4,7 @@ import { EMPLOYEE_PUBLIC_FIELDS, EmployeeModel, employeeFromDoc, type Employee, 
 import { Calendar as CalendarModel, Holiday } from './models/calendar.js';
 import { AllocationModel } from './models/project.js';
 import { LeaveRequestModel } from './models/requests.js';
-import { LeaveType, LeavePolicy, LeaveBalance, LeaveBalanceTransaction } from './models/leave.js';
+import { LeaveType, LeaveBalance, LeaveBalanceTransaction } from './models/leave.js';
 import { TimesheetEvent, TimesheetModel } from './models/timesheet.js';
 import type { CalendarLike } from './lib/workCalc.js';
 
@@ -212,57 +212,6 @@ export const toLeaveType = (d: LeaveTypeLean): LeaveType =>
 export async function loadLeaveTypes(org: string, tx?: Tx): Promise<LeaveType[]> {
   const docs = await LeaveType.find({ organisationId: org }).sort({ name: 1 }).session(tx ?? null).lean<LeaveTypeLean[]>();
   return docs.map(toLeaveType);
-}
-
-export interface LeavePolicy {
-  id: string;
-  leaveTypeId: string;
-  country: string;
-  entitlement: number;
-  creditFrequency: 'monthly' | 'annual';
-  maxBalance: number | null;
-  allowCarryForward: boolean;
-  maxCarryForward: number;
-  effectiveDate: string;
-  isActive: boolean;
-  createdBy?: string;
-  updatedBy?: string;
-}
-
-export interface LeavePolicyLean {
-  _id: string;
-  leaveTypeId: string;
-  country: string;
-  entitlement: number;
-  creditFrequency: 'monthly' | 'annual';
-  maxBalance?: number | null;
-  allowCarryForward: boolean;
-  maxCarryForward: number;
-  effectiveDate: string;
-  isActive: boolean;
-  createdBy?: string | null;
-  updatedBy?: string | null;
-}
-
-export const toLeavePolicy = (d: LeavePolicyLean): LeavePolicy =>
-  compact<LeavePolicy>({
-    id: d._id,
-    leaveTypeId: d.leaveTypeId,
-    country: d.country,
-    entitlement: d.entitlement,
-    creditFrequency: d.creditFrequency,
-    maxBalance: d.maxBalance ?? null,
-    allowCarryForward: d.allowCarryForward,
-    maxCarryForward: d.maxCarryForward,
-    effectiveDate: d.effectiveDate,
-    isActive: d.isActive,
-    createdBy: d.createdBy,
-    updatedBy: d.updatedBy,
-  });
-
-export async function loadLeavePolicies(org: string, tx?: Tx): Promise<LeavePolicy[]> {
-  const docs = await LeavePolicy.find({ organisationId: org }).sort({ effectiveDate: -1 }).session(tx ?? null).lean<LeavePolicyLean[]>();
-  return docs.map(toLeavePolicy);
 }
 
 export interface LeaveBalance {

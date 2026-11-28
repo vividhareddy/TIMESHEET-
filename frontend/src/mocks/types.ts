@@ -5,7 +5,6 @@ import type {
   Employee,
   LeaveBalance,
   LeaveBalanceTransaction,
-  LeavePolicy,
   LeaveRequest,
   LeaveType,
   OvertimePolicy,
@@ -28,7 +27,6 @@ export interface MockDatabase {
   timesheets: Timesheet[];
   leaves: LeaveRequest[];
   leaveTypes: LeaveType[];
-  leavePolicies: LeavePolicy[];
   leaveBalances: LeaveBalance[];
   leaveBalanceTransactions: LeaveBalanceTransaction[];
   overtime: OvertimeRequest[];

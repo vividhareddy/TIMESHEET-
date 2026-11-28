@@ -13,7 +13,6 @@ import type {
   HalfSession,
   HolidayType,
   ISODate,
-  LeaveCreditFrequency,
   LeaveDuration,
   Project,
   ProjectStatus,
@@ -251,18 +250,6 @@ export interface LeaveTypeInput {
   allowNegativeBalance: boolean;
   allowCarryForward: boolean;
   maxCarryForward: number;
-  isActive: boolean;
-}
-
-export interface LeavePolicyInput {
-  leaveTypeId: string;
-  country: CountryCode;
-  entitlement: number;
-  creditFrequency: LeaveCreditFrequency;
-  maxBalance: number | null;
-  allowCarryForward: boolean;
-  maxCarryForward: number;
-  effectiveDate: ISODate;
   isActive: boolean;
 }
 

@@ -1,6 +1,6 @@
 /** Reference data, settings, employees, projects, allocations and calendars. */
-import type { Allocation, AppSettings, Employee, Holiday, LeavePolicy, LeaveType, OvertimePolicy, Project, ReferenceData, WorkCalendar } from '@/types';
-import type { AllocationInput, CalendarInput, EmployeeInput, HolidayInput, LeaveBalanceAdjustInput, LeavePolicyInput, LeaveTypeInput, ProjectInput, WorkLocationInput } from '@/types/api';
+import type { Allocation, AppSettings, Employee, Holiday, LeaveType, OvertimePolicy, Project, ReferenceData, WorkCalendar } from '@/types';
+import type { AllocationInput, CalendarInput, EmployeeInput, HolidayInput, LeaveBalanceAdjustInput, LeaveTypeInput, ProjectInput, WorkLocationInput } from '@/types/api';
 import { rangesOverlap } from '@/utils/date';
 import { badRequest, conflict, forbidden, newId, notFound, required, route } from '../http';
 import { applyMockBalanceChange, db, ensureMockBalance, managedProjectIds, teamEmployeeIds } from './scope';
@@ -156,16 +156,6 @@ function validateLeaveType(body: LeaveTypeInput, id?: string): LeaveTypeInput {
   if (Object.keys(errors).length) throw badRequest('Please correct the highlighted fields.', errors);
   if (db().leaveTypes.some((t) => t.code === code && t.id !== id)) throw conflict('Duplicate leave type.', { code: 'A leave type with this code already exists.' });
   return { ...body, name: body.name.trim(), code };
-}
-
-function validateLeavePolicy(body: LeavePolicyInput): LeavePolicyInput {
-  required(body as unknown as Record<string, unknown>, { leaveTypeId: 'Leave type', country: 'Country', effectiveDate: 'Effective date' });
-  if (!db().leaveTypes.some((t) => t.id === body.leaveTypeId)) throw badRequest('Unknown leave type.', { leaveTypeId: 'Unknown leave type.' });
-  const errors: Record<string, string> = {};
-  if (!(body.entitlement >= 0 && body.entitlement <= 365)) errors.entitlement = 'Enter a number of days between 0 and 365.';
-  if (!(body.maxCarryForward >= 0 && body.maxCarryForward <= 365)) errors.maxCarryForward = 'Enter a number of days between 0 and 365.';
-  if (Object.keys(errors).length) throw badRequest('Please correct the highlighted fields.', errors);
-  return body;
 }
 
 export const coreRoutes = [
@@ -381,19 +371,6 @@ export const coreRoutes = [
     if (!t) throw notFound('Leave type');
     Object.assign(t, validateLeaveType(req.body, t.id), { updatedBy: req.user?.id });
     return t;
-  }, { roles: ['admin'] }),
-
-  route('GET', '/leave-policies', () => db().leavePolicies),
-  route('POST', '/leave-policies', (req) => {
-    const p: LeavePolicy = { ...validateLeavePolicy(req.body), id: newId('lp'), createdBy: req.user?.id, updatedBy: req.user?.id };
-    db().leavePolicies.push(p);
-    return p;
-  }, { roles: ['admin'] }),
-  route('PUT', '/leave-policies/:id', (req) => {
-    const p = db().leavePolicies.find((x) => x.id === req.params.id);
-    if (!p) throw notFound('Leave policy');
-    Object.assign(p, validateLeavePolicy(req.body), { updatedBy: req.user?.id });
-    return p;
   }, { roles: ['admin'] }),
 
   route('GET', '/leave-balances', (req) => {
