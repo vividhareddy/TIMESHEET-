@@ -240,7 +240,7 @@ function framingLms(): Window | null {
 export function AssistantWidget({ role, embedded = false }: { role: Role; embedded?: boolean }) {
   const navigate = useNavigate();
   const user = useCurrentUser();
-  const { timesheets, leaves, calendars, employees, applyLeave, allocations, projects } = useAppData();
+  const { timesheets, leaves, leaveTypes, calendars, employees, applyLeave, allocations, projects } = useAppData();
   const { employeeName, project } = useLookups();
   const { counts, items } = useNotifications();
   const lms = useLmsLauncher();
@@ -932,11 +932,14 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
     const { dates = [], duration = 'full', reason = '' } = plan.current;
     resetPlan();
     botSaysAsync(async () => {
+      const activeTypes = leaveTypes.filter((t) => t.isActive);
+      const defaultType = activeTypes.find((t) => t.code === 'CL') ?? activeTypes[0];
+      if (!defaultType) return { text: 'No leave types are configured yet. Ask your administrator to set one up before requesting leave.', options: [BACK] };
       const sent: ISODate[] = [];
       const failed: string[] = [];
       for (const date of dates) {
         try {
-          await applyLeave({ date, duration, reason });
+          await applyLeave({ leaveTypeId: defaultType.id, startDate: date, endDate: date, duration, halfSession: duration === 'half' ? 'morning' : undefined, reason });
           sent.push(date);
         } catch (err) {
           failed.push(`❌ ${dayLabel(date, today)}: ${err instanceof Error ? err.message : 'could not be sent.'}`);

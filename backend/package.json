@@ -11,7 +11,8 @@
     "migrate:dry-run": "tsx src/scripts/migratePgToMongo.ts --dry-run",
     "migrate": "tsx src/scripts/migratePgToMongo.ts",
     "migrate:verify": "tsx src/scripts/migratePgToMongo.ts --verify",
-    "seed:holidays": "tsx src/scripts/seedHolidayCalendars.ts"
+    "seed:holidays": "tsx src/scripts/seedHolidayCalendars.ts",
+    "seed:leave-types": "tsx src/scripts/seedLeaveTypes.ts"
   },
   "keywords": [],
   "author": "",

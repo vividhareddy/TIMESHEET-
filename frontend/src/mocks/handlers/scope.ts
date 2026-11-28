@@ -1,6 +1,7 @@
 /** Row-level visibility rules — the backend must enforce the same rules. */
-import type { Employee } from '@/types';
+import type { Employee, LeaveBalance, LeaveRequest, LeaveType } from '@/types';
 import { todayISO } from '@/utils/date';
+import { newId, notFound } from '../http';
 import { mockDb } from '../db';
 
 export const db = () => mockDb.get();
@@ -45,4 +46,67 @@ export function leaveTeammateIds(user: Employee, from: string, to: string): Set<
   }
   ids.delete(user.id);
   return new Set([...ids].filter((id) => db().employees.find((e) => e.id === id)?.status === 'active'));
+}
+
+// ------------------------------------------------------------ leave balances
+
+export const mockAvailable = (b: Pick<LeaveBalance, 'entitlement' | 'carriedForward' | 'used' | 'pending' | 'adjusted'>) =>
+  Math.round((b.entitlement + b.carriedForward - b.used - b.pending + b.adjusted) * 100) / 100;
+
+function resolveMockEntitlement(type: LeaveType, country: string, asOf: string): { entitlement: number; allowCarryForward: boolean; maxCarryForward: number } {
+  const applicable = db()
+    .leavePolicies.filter((p) => p.isActive && p.leaveTypeId === type.id && p.country === country && p.effectiveDate <= asOf)
+    .sort((a, b) => b.effectiveDate.localeCompare(a.effectiveDate))[0];
+  if (applicable) return { entitlement: applicable.entitlement, allowCarryForward: applicable.allowCarryForward, maxCarryForward: applicable.maxCarryForward };
+  return { entitlement: type.annualEntitlement, allowCarryForward: false, maxCarryForward: 0 };
+}
+
+/** Gets (or lazily creates, with any carry-forward resolved) an employee/type/year balance. */
+export function ensureMockBalance(employeeId: string, leaveTypeId: string, year: number): LeaveBalance {
+  const existing = db().leaveBalances.find((b) => b.employeeId === employeeId && b.leaveTypeId === leaveTypeId && b.year === year);
+  if (existing) return existing;
+  const type = db().leaveTypes.find((t) => t.id === leaveTypeId);
+  if (!type) throw notFound('Leave type');
+  const emp = db().employees.find((e) => e.id === employeeId);
+  if (!emp) throw notFound('Employee');
+  const resolved = resolveMockEntitlement(type, emp.country, `${year}-12-31`);
+  let carriedForward = 0;
+  if (resolved.allowCarryForward) {
+    const prior = db().leaveBalances.find((b) => b.employeeId === employeeId && b.leaveTypeId === leaveTypeId && b.year === year - 1);
+    if (prior) carriedForward = Math.max(0, Math.min(mockAvailable(prior), resolved.maxCarryForward));
+  }
+  const bal: LeaveBalance = { id: newId('bal'), employeeId, leaveTypeId, year, entitlement: resolved.entitlement, carriedForward, used: 0, pending: 0, adjusted: 0, available: 0 };
+  bal.available = mockAvailable(bal);
+  db().leaveBalances.push(bal);
+  return bal;
+}
+
+/** Applies one signed change to a balance field and writes the matching audit row (mirrors backend lib/leaveBalance.ts). */
+export function applyMockBalanceChange(
+  employeeId: string,
+  leaveTypeId: string,
+  year: number,
+  field: 'used' | 'pending' | 'adjusted',
+  delta: number,
+  type: string,
+  reason: string,
+  performedBy: string | null,
+  groupId?: string,
+): void {
+  const bal = ensureMockBalance(employeeId, leaveTypeId, year);
+  const previousBalance = mockAvailable(bal);
+  (bal[field] as number) += delta;
+  bal.available = mockAvailable(bal);
+  const newBalance = field === 'adjusted' ? previousBalance + delta : previousBalance - delta;
+  db().leaveBalanceTransactions.push({
+    id: newId('lbt'), employeeId, leaveTypeId, year, type: type as never, amount: delta, previousBalance, newBalance, reason,
+    performedBy: performedBy ?? undefined, leaveRequestGroupId: groupId, createdAt: new Date().toISOString(),
+  });
+}
+
+/** Every row sharing `leadId`'s groupId (or just the one row, for a group-less legacy request). */
+export function leaveGroup(leadId: string): LeaveRequest[] {
+  const lead = db().leaves.find((l) => l.id === leadId);
+  if (!lead) throw notFound('Leave request');
+  return lead.groupId ? db().leaves.filter((l) => l.groupId === lead.groupId) : [lead];
 }

@@ -1,9 +1,9 @@
 /** Reference data, settings, employees, projects, allocations and calendars. */
-import type { Allocation, AppSettings, Employee, Holiday, OvertimePolicy, Project, ReferenceData, WorkCalendar } from '@/types';
-import type { AllocationInput, CalendarInput, EmployeeInput, HolidayInput, ProjectInput, WorkLocationInput } from '@/types/api';
+import type { Allocation, AppSettings, Employee, Holiday, LeavePolicy, LeaveType, OvertimePolicy, Project, ReferenceData, WorkCalendar } from '@/types';
+import type { AllocationInput, CalendarInput, EmployeeInput, HolidayInput, LeaveBalanceAdjustInput, LeavePolicyInput, LeaveTypeInput, ProjectInput, WorkLocationInput } from '@/types/api';
 import { rangesOverlap } from '@/utils/date';
 import { badRequest, conflict, forbidden, newId, notFound, required, route } from '../http';
-import { db, managedProjectIds, teamEmployeeIds } from './scope';
+import { applyMockBalanceChange, db, ensureMockBalance, managedProjectIds, teamEmployeeIds } from './scope';
 
 const opt = <T extends string>(value: T, label: string) => ({ value, label });
 
@@ -26,7 +26,7 @@ function referenceData(): ReferenceData {
       opt('returned', 'Returned'),
       opt('rejected', 'Rejected'),
     ],
-    requestStatuses: [opt('pending', 'Pending'), opt('approved', 'Approved'), opt('rejected', 'Rejected')],
+    requestStatuses: [opt('pending', 'Pending'), opt('approved', 'Approved'), opt('rejected', 'Rejected'), opt('cancelled', 'Cancelled')],
     leaveDurations: [opt('full', 'Full Day'), opt('half', 'Half Day')],
     holidayTypes: [opt('public', 'Public holiday'), opt('state', 'State holiday'), opt('company', 'Company holiday')],
     overtimeApprovers: [opt('project_manager', 'Project manager of the project'), opt('reporting_manager', "Employee's reporting manager"), opt('admin', 'Administrator')],
@@ -143,6 +143,29 @@ function validateHoliday(cal: WorkCalendar, body: HolidayInput, id?: string): Ho
   required(body as unknown as Record<string, unknown>, { date: 'Date', name: 'Holiday name', type: 'Type' });
   if (cal.holidays.some((h) => h.date === body.date && h.id !== id)) throw conflict('Duplicate holiday.', { date: 'A holiday already exists on this date.' });
   return { ...body, name: body.name.trim(), isOptional: !!body.isOptional, isActive: body.isActive !== false, description: (body.description ?? '').trim() };
+}
+
+// ------------------------------------------------------- leave management
+
+function validateLeaveType(body: LeaveTypeInput, id?: string): LeaveTypeInput {
+  required(body as unknown as Record<string, unknown>, { name: 'Leave type name', code: 'Code' });
+  const code = body.code.trim().toUpperCase();
+  const errors: Record<string, string> = {};
+  if (!(body.annualEntitlement >= 0 && body.annualEntitlement <= 365)) errors.annualEntitlement = 'Enter a number of days between 0 and 365.';
+  if (!(body.maxCarryForward >= 0 && body.maxCarryForward <= 365)) errors.maxCarryForward = 'Enter a number of days between 0 and 365.';
+  if (Object.keys(errors).length) throw badRequest('Please correct the highlighted fields.', errors);
+  if (db().leaveTypes.some((t) => t.code === code && t.id !== id)) throw conflict('Duplicate leave type.', { code: 'A leave type with this code already exists.' });
+  return { ...body, name: body.name.trim(), code };
+}
+
+function validateLeavePolicy(body: LeavePolicyInput): LeavePolicyInput {
+  required(body as unknown as Record<string, unknown>, { leaveTypeId: 'Leave type', country: 'Country', effectiveDate: 'Effective date' });
+  if (!db().leaveTypes.some((t) => t.id === body.leaveTypeId)) throw badRequest('Unknown leave type.', { leaveTypeId: 'Unknown leave type.' });
+  const errors: Record<string, string> = {};
+  if (!(body.entitlement >= 0 && body.entitlement <= 365)) errors.entitlement = 'Enter a number of days between 0 and 365.';
+  if (!(body.maxCarryForward >= 0 && body.maxCarryForward <= 365)) errors.maxCarryForward = 'Enter a number of days between 0 and 365.';
+  if (Object.keys(errors).length) throw badRequest('Please correct the highlighted fields.', errors);
+  return body;
 }
 
 export const coreRoutes = [
@@ -318,6 +341,12 @@ export const coreRoutes = [
     Object.assign(cal, validateCalendar(req.body, cal.id));
     return cal;
   }, { roles: ['admin'] }),
+  route('DELETE', '/calendars/:id', (req) => {
+    const cal = findCalendar(req.params.id);
+    const used = db().employees.some((e) => e.calendarId === cal.id) || db().workLocations.some((w) => w.defaultCalendarId === cal.id);
+    if (used) throw conflict('This calendar is assigned to employees or a work location and cannot be deleted. Reassign them first.');
+    db().calendars = db().calendars.filter((c) => c.id !== cal.id);
+  }, { roles: ['admin'] }),
   route('POST', '/calendars/:id/holidays', (req) => {
     const cal = findCalendar(req.params.id);
     const h: Holiday = { ...validateHoliday(cal, req.body), id: newId('hol'), createdBy: req.user?.id ?? null, updatedBy: req.user?.id ?? null };
@@ -338,6 +367,62 @@ export const coreRoutes = [
     const cal = findCalendar(req.params.id);
     cal.holidays = cal.holidays.filter((h) => h.id !== req.params.holidayId);
     return cal;
+  }, { roles: ['admin'] }),
+
+  // ------------------------------------------------------- leave management
+  route('GET', '/leave-types', () => db().leaveTypes),
+  route('POST', '/leave-types', (req) => {
+    const t: LeaveType = { ...validateLeaveType(req.body), id: newId('lt'), createdBy: req.user?.id, updatedBy: req.user?.id };
+    db().leaveTypes.push(t);
+    return t;
+  }, { roles: ['admin'] }),
+  route('PUT', '/leave-types/:id', (req) => {
+    const t = db().leaveTypes.find((x) => x.id === req.params.id);
+    if (!t) throw notFound('Leave type');
+    Object.assign(t, validateLeaveType(req.body, t.id), { updatedBy: req.user?.id });
+    return t;
+  }, { roles: ['admin'] }),
+
+  route('GET', '/leave-policies', () => db().leavePolicies),
+  route('POST', '/leave-policies', (req) => {
+    const p: LeavePolicy = { ...validateLeavePolicy(req.body), id: newId('lp'), createdBy: req.user?.id, updatedBy: req.user?.id };
+    db().leavePolicies.push(p);
+    return p;
+  }, { roles: ['admin'] }),
+  route('PUT', '/leave-policies/:id', (req) => {
+    const p = db().leavePolicies.find((x) => x.id === req.params.id);
+    if (!p) throw notFound('Leave policy');
+    Object.assign(p, validateLeavePolicy(req.body), { updatedBy: req.user?.id });
+    return p;
+  }, { roles: ['admin'] }),
+
+  route('GET', '/leave-balances', (req) => {
+    const user = req.user!;
+    const year = Number(req.query.year) || new Date().getFullYear();
+    const employeeIds =
+      user.systemRole === 'admin' ? db().employees.map((e) => e.id) : user.systemRole === 'manager' ? [user.id, ...teamEmployeeIds(user)] : [user.id];
+    const activeTypes = db().leaveTypes.filter((t) => t.isActive);
+    for (const employeeId of employeeIds) for (const t of activeTypes) ensureMockBalance(employeeId, t.id, year);
+    return db().leaveBalances.filter((b) => b.year === year && employeeIds.includes(b.employeeId));
+  }),
+  route('GET', '/leave-balances/transactions', (req) => {
+    const user = req.user!;
+    const employeeId = req.query.employeeId || user.id;
+    if (user.systemRole !== 'admin' && employeeId !== user.id) throw forbidden('You can only view your own leave balance history.');
+    return db()
+      .leaveBalanceTransactions.filter((t) => t.employeeId === employeeId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 200);
+  }),
+  route('POST', '/leave-balances/adjust', (req) => {
+    const body = req.body as LeaveBalanceAdjustInput;
+    required(body as unknown as Record<string, unknown>, { employeeId: 'Employee', leaveTypeId: 'Leave type', reason: 'Reason' });
+    if (!Number.isFinite(body.amount) || body.amount === 0) throw badRequest('Enter a non-zero number of days.', { amount: 'Required.' });
+    if (!db().employees.some((e) => e.id === body.employeeId)) throw notFound('Employee');
+    if (!db().leaveTypes.some((t) => t.id === body.leaveTypeId)) throw notFound('Leave type');
+    const year = body.year || new Date().getFullYear();
+    applyMockBalanceChange(body.employeeId, body.leaveTypeId, year, 'adjusted', body.amount, 'adjustment', body.reason, req.user!.id);
+    return db().leaveBalances.find((b) => b.employeeId === body.employeeId && b.leaveTypeId === body.leaveTypeId && b.year === year);
   }, { roles: ['admin'] }),
 ];
 

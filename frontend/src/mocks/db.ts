@@ -48,6 +48,10 @@ export function emptyDatabase(): MockDatabase {
     calendars: [],
     timesheets: [],
     leaves: [],
+    leaveTypes: [],
+    leavePolicies: [],
+    leaveBalances: [],
+    leaveBalanceTransactions: [],
     overtime: [],
     departments: [],
     workLocations: [],
@@ -61,7 +65,8 @@ function load(): MockDatabase {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as MockDatabase;
-      if (parsed.version === 2) return parsed;
+      // Merged onto a fresh empty database so fields added after this data was saved default to empty, not undefined.
+      if (parsed.version === 2) return { ...emptyDatabase(), ...parsed };
     }
   } catch {
     /* corrupted or unavailable storage — start empty */

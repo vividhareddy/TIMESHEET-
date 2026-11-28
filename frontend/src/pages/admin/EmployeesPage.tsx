@@ -20,7 +20,7 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 
 export function EmployeesPage() {
   const { employees, allocations, setEmployeeStatus } = useAppData();
-  const { employeeName, calendarOf } = useLookups();
+  const { employeeName, calendarOf, projectName } = useLookups();
   const ref = useReferenceData();
   const navigate = useNavigate();
   const { busy, run } = useAsyncAction();
@@ -32,12 +32,13 @@ export function EmployeesPage() {
 
   const active = activeAllocationsOn(allocations, todayISO());
   const allocatedOf = (id: string) => sum(active.filter((a) => a.employeeId === id).map((a) => a.weeklyHours));
+  const projectsOf = (id: string) => active.filter((a) => a.employeeId === id).map((a) => projectName(a.projectId));
 
   const filtered = employees.filter((e) => (dept === 'all' || e.department === dept) && (status === 'all' || e.status === status) && (country === 'all' || e.country === country));
 
   const table = useTableState(filtered, {
-    searchText: (e) => `${e.name} ${e.employeeCode} ${e.email} ${e.designation}`,
-    accessors: { name: (e) => e.name, code: (e) => e.employeeCode, department: (e) => e.department, location: (e) => e.workLocation, allocation: (e) => allocatedOf(e.id) },
+    searchText: (e) => `${e.name} ${e.employeeCode} ${e.email} ${e.designation} ${projectsOf(e.id).join(' ')}`,
+    accessors: { name: (e) => e.name, code: (e) => e.employeeCode, department: (e) => e.department, location: (e) => e.workLocation, allocation: (e) => allocatedOf(e.id), project: (e) => projectsOf(e.id).join(', ') },
     initialSort: { key: 'code', direction: 'asc' },
   });
 
@@ -48,6 +49,20 @@ export function EmployeesPage() {
     { key: 'location', header: 'Work location', sortable: true, render: (e) => <div><p>{e.workLocation}</p><p className="text-xs text-slate-500">{calendarOf(e)?.name}</p></div> },
     { key: 'manager', header: 'Manager', hideOnTablet: true, render: (e) => <span className="text-slate-600">{e.managerId ? employeeName(e.managerId) : '—'}</span> },
     { key: 'role', header: 'Role', hideOnTablet: true, render: (e) => <Badge tone={e.systemRole === 'admin' ? 'violet' : e.systemRole === 'manager' ? 'blue' : 'slate'}>{ref.label(ref.roles, e.systemRole)}</Badge> },
+    {
+      key: 'project',
+      header: 'Project',
+      sortable: true,
+      render: (e) => {
+        const names = projectsOf(e.id);
+        if (!names.length) return <span className="text-xs text-slate-400">Unallocated</span>;
+        return (
+          <div className="flex flex-wrap gap-1">
+            {names.map((n, i) => <Badge key={i}>{n}</Badge>)}
+          </div>
+        );
+      },
+    },
     {
       key: 'allocation',
       header: 'Allocation',

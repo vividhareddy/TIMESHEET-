@@ -9,6 +9,10 @@ import {
   leaveRequestValidator, overtimeRequestValidator, revokedTokenValidator,
 } from './models/requests.js';
 import { WorkProgressModel, workProgressValidator } from './models/workProgress.js';
+import {
+  LeaveType, LeavePolicy, LeaveBalance, LeaveBalanceTransaction,
+  leaveTypeValidator, leavePolicyValidator, leaveBalanceValidator, leaveBalanceTransactionValidator,
+} from './models/leave.js';
 
 /** Every collection the API owns, with the server-side ($jsonSchema) validator MongoDB enforces on writes. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -27,6 +31,10 @@ export const COLLECTIONS: Array<{ model: Model<any>; validator?: Record<string, 
   { model: OvertimeRequestModel, validator: overtimeRequestValidator },
   { model: RevokedToken, validator: revokedTokenValidator },
   { model: WorkProgressModel, validator: workProgressValidator },
+  { model: LeaveType, validator: leaveTypeValidator },
+  { model: LeavePolicy, validator: leavePolicyValidator },
+  { model: LeaveBalance, validator: leaveBalanceValidator },
+  { model: LeaveBalanceTransaction, validator: leaveBalanceTransactionValidator },
   { model: SystemFlag },
 ];
 

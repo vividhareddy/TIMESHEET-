@@ -10,6 +10,8 @@ import {
   FolderKanban,
   LayoutDashboard,
   Network,
+  Plane,
+  Scale,
   Settings,
   ShieldCheck,
   Timer,
@@ -35,18 +37,20 @@ export const NAVIGATION: Record<Role, NavItem[]> = {
     { label: 'Timesheets', path: '/admin/timesheets', icon: ClipboardList },
     { label: 'Approvals', path: '/admin/approvals', icon: ClipboardCheck, badgeKey: 'approvals' },
     { label: 'Calendars', path: '/admin/calendars', icon: CalendarDays },
+    { label: 'Leave Settings', path: '/admin/leave-settings', icon: Scale },
     { label: 'Overtime & Policies', path: '/admin/overtime-policies', icon: ShieldCheck },
     { label: 'Reports & Analytics', path: '/admin/reports', icon: BarChart3 },
     { label: 'Settings', path: '/admin/settings', icon: Settings },
   ],
-  // My Projects, My Calendar, Leave Requests and Overtime are intentionally not listed here — their
-  // routes, APIs and business logic are untouched (still reachable at /associate/projects etc.), only
-  // the sidebar entry point was removed per the simplified Associate nav (Dashboard/My Timesheet/My
-  // Submissions + My LMS, the last one rendered inline by Sidebar.tsx rather than from this array).
+  // My Projects, My Calendar and Overtime are intentionally not listed here — their routes, APIs and
+  // business logic are untouched (still reachable at /associate/projects etc.), only the sidebar entry
+  // point was removed per the simplified Associate nav. Leave Requests was restored to this list once
+  // leave balances/types made it a first-class feature again (see the Leave Management work).
   associate: [
     { label: 'Dashboard', path: '/associate/dashboard', icon: LayoutDashboard },
     { label: 'My Timesheet', path: '/associate/timesheet', icon: Clock, badgeKey: 'returned' },
     { label: 'My Submissions', path: '/associate/submissions', icon: FileClock },
+    { label: 'Leave Requests', path: '/associate/leave', icon: Plane },
   ],
   manager: [
     { label: 'Dashboard', path: '/manager/dashboard', icon: LayoutDashboard },

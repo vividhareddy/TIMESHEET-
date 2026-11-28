@@ -9,6 +9,8 @@ export const calendarService = {
   create: (body: CalendarInput) => unwrap(apiClient.post<WorkCalendar>('/calendars', body)),
   /** PUT /calendars/:id — name, working days, hours per day, time zone. */
   update: (id: string, body: CalendarInput) => unwrap(apiClient.put<WorkCalendar>(`/calendars/${id}`, body)),
+  /** DELETE /calendars/:id — refused (409) while any employee or work location still uses it. */
+  remove: (id: string) => unwrap(apiClient.delete<void>(`/calendars/${id}`)),
   /** POST /calendars/:id/holidays */
   addHoliday: (calendarId: string, body: HolidayInput) => unwrap(apiClient.post<WorkCalendar>(`/calendars/${calendarId}/holidays`, body)),
   /** PUT /calendars/:id/holidays/:holidayId */

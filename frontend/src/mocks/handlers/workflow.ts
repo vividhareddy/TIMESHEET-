@@ -1,11 +1,11 @@
 /** Timesheet, approval, leave and overtime workflows — the rules the Express backend must enforce. */
 import type { ApprovalEvent, Employee, EntryType, LeaveRequest, OvertimeRequest, Timesheet, TimesheetEntry, TimesheetTask } from '@/types';
 import type { ApprovalItem, LeaveApplyRequest, ModifyHoursRequest, OvertimeCreateRequest, ReviewRequest, SaveTimesheetRequest, TeamAvailability } from '@/types/api';
-import { currentWeekStart, startOfWeek } from '@/utils/date';
+import { addDays, currentWeekStart, startOfWeek } from '@/utils/date';
 import { sum } from '@/utils/format';
 import { allocationsForWeek, computeOvertime, entryTotal, expectedWeekHours, halfDayHours, isEntryLocked, isWorkingDay, leaveHours, timesheetTotal } from '@/utils/timesheet';
 import { badRequest, conflict, forbidden, newId, notFound, required, route } from '../http';
-import { calendarOf, canSee, db, leaveTeammateIds, managedProjectIds, visibleEmployeeIds } from './scope';
+import { applyMockBalanceChange, calendarOf, canSee, db, ensureMockBalance, leaveGroup, leaveTeammateIds, managedProjectIds, mockAvailable, visibleEmployeeIds } from './scope';
 
 const nowIso = () => new Date().toISOString();
 
@@ -357,43 +357,107 @@ export const workflowRoutes = [
   }),
   route('POST', '/leave-requests', (req) => {
     const body = req.body as LeaveApplyRequest;
-    required(body as unknown as Record<string, unknown>, { date: 'Leave date', duration: 'Leave duration', reason: 'Reason' });
+    required(body as unknown as Record<string, unknown>, { leaveTypeId: 'Leave type', startDate: 'Start date', duration: 'Leave duration', reason: 'Reason' });
     if (!['full', 'half'].includes(body.duration)) throw badRequest('Leave duration must be Full Day or Half Day.');
+    const endDate = body.endDate || body.startDate;
+    if (endDate < body.startDate) throw badRequest('End date cannot be before the start date.', { endDate: 'Before start date.' });
+    if (body.duration === 'half' && endDate !== body.startDate) throw badRequest('Half-day leave can only be requested for a single date.', { duration: 'Single date only.' });
     const emp = req.user!;
     const cal = calendarOf(emp);
     if (!cal) throw badRequest('No holiday calendar is assigned to you yet. Contact your administrator.');
-    if (!isWorkingDay(cal, body.date)) throw badRequest('The selected date is a weekend or holiday on your calendar — no leave is required.', { date: 'Not a working day on your calendar.' });
-    if (db().leaves.some((l) => l.employeeId === emp.id && l.date === body.date && l.status !== 'rejected')) throw conflict('You already have a leave request for this date.', { date: 'A request already exists for this date.' });
-    const leave: LeaveRequest = {
+    const leaveType = db().leaveTypes.find((t) => t.id === body.leaveTypeId && t.isActive);
+    if (!leaveType) throw badRequest('Select a valid leave type.', { leaveTypeId: 'Unknown or inactive leave type.' });
+    if (body.duration === 'half' && !leaveType.allowHalfDay) throw badRequest('Half-day leave is not allowed for this leave type.', { duration: 'Not allowed for this leave type.' });
+
+    const allDates: string[] = [];
+    for (let d = body.startDate; d <= endDate; d = addDays(d, 1)) allDates.push(d);
+    const workingDates = allDates.filter((d) => isWorkingDay(cal, d));
+    if (!workingDates.length) throw badRequest('Every date in the selected range is a weekend or holiday on your calendar — no leave is required.', { endDate: 'No working days in this range.' });
+    if (workingDates.some((d) => db().leaves.some((l) => l.employeeId === emp.id && l.date === d && l.status !== 'rejected' && l.status !== 'cancelled')))
+      throw conflict('You already have a leave request overlapping one or more of these dates.', { endDate: 'Overlaps an existing request.' });
+
+    const hoursPerDay = leaveHours(emp, cal, body.duration);
+    const daysPerDay = body.duration === 'full' ? 1 : 0.5;
+    const totalDays = Math.round(workingDates.length * daysPerDay * 100) / 100;
+    const year = Number(workingDates[0]!.slice(0, 4));
+    const balance = ensureMockBalance(emp.id, leaveType.id, year);
+    if (!leaveType.allowNegativeBalance && mockAvailable(balance) < totalDays) {
+      throw badRequest(`Insufficient leave balance. Available: ${mockAvailable(balance)} day(s), requested: ${totalDays} day(s).`, { leaveTypeId: 'Insufficient balance.' });
+    }
+
+    const groupId = newId('grp');
+    const created: LeaveRequest[] = workingDates.map((date) => ({
       id: newId('lv'),
       employeeId: emp.id,
-      date: body.date,
+      leaveTypeId: leaveType.id,
+      groupId,
+      date,
       duration: body.duration,
-      hours: leaveHours(emp, cal, body.duration),
+      halfSession: body.duration === 'half' ? body.halfSession : undefined,
+      hours: hoursPerDay,
+      days: daysPerDay,
       reason: body.reason.trim(),
       status: 'pending',
       appliedOn: nowIso(),
-    };
-    db().leaves.push(leave);
-    return leave;
+    }));
+    db().leaves.push(...created);
+    applyMockBalanceChange(emp.id, leaveType.id, year, 'pending', totalDays, 'pending_hold', `Leave requested ${body.startDate}${endDate !== body.startDate ? ` to ${endDate}` : ''}.`, emp.id, groupId);
+    return created;
   }),
   route('POST', '/leave-requests/:id/review', (req) => {
-    const leave = db().leaves.find((l) => l.id === req.params.id);
-    if (!leave) throw notFound('Leave request');
-    if (!canReviewLeave(req.user!, leave)) throw forbidden('Only the reporting manager or an administrator can review this request.');
-    if (leave.status !== 'pending') throw conflict('This request has already been reviewed.');
+    const lead = db().leaves.find((l) => l.id === req.params.id);
+    if (!lead) throw notFound('Leave request');
+    if (!canReviewLeave(req.user!, lead)) throw forbidden('Only the reporting manager or an administrator can review this request.');
+    if (lead.status !== 'pending') throw conflict('This request has already been reviewed.');
     const status = req.body.status;
     if (status !== 'approved' && status !== 'rejected') throw badRequest('Invalid status.');
-    if (status === 'rejected' && !req.body.comment?.trim()) throw badRequest('Add a comment when rejecting leave.', { comment: 'Required.' });
-    Object.assign(leave, { status, reviewerId: req.user!.id, reviewerComment: req.body.comment?.trim() || undefined });
-    return leave;
+    const comment = req.body.comment?.trim() || undefined;
+    if (status === 'rejected' && !comment) throw badRequest('Add a comment when rejecting leave.', { comment: 'Required.' });
+
+    const group = leaveGroup(lead.id);
+    for (const l of group) Object.assign(l, { status, reviewerId: req.user!.id, reviewerComment: comment, reviewedAt: nowIso() });
+    if (lead.leaveTypeId) {
+      const totalDays = sum(group.map((l) => l.days));
+      const year = Number(group[0]!.date.slice(0, 4));
+      if (status === 'approved') {
+        applyMockBalanceChange(lead.employeeId, lead.leaveTypeId, year, 'pending', -totalDays, 'pending_release', 'Leave approved — hold released.', req.user!.id, lead.groupId);
+        applyMockBalanceChange(lead.employeeId, lead.leaveTypeId, year, 'used', totalDays, 'debit', 'Leave approved.', req.user!.id, lead.groupId);
+      } else {
+        applyMockBalanceChange(lead.employeeId, lead.leaveTypeId, year, 'pending', -totalDays, 'pending_release', `Leave rejected: ${comment}`, req.user!.id, lead.groupId);
+      }
+    }
+    return group;
+  }, { roles: ['admin', 'manager'] }),
+  route('POST', '/leave-requests/:id/cancel', (req) => {
+    const lead = db().leaves.find((l) => l.id === req.params.id);
+    if (!lead) throw notFound('Leave request');
+    if (!canReviewLeave(req.user!, lead)) throw forbidden('Only the reporting manager or an administrator can cancel this request.');
+    if (lead.status !== 'approved') throw conflict('Only an approved request can be cancelled this way.');
+    const comment = req.body.comment?.trim();
+    if (!comment) throw badRequest('Add a comment explaining the cancellation.', { comment: 'Required.' });
+
+    const group = leaveGroup(lead.id);
+    for (const l of group) Object.assign(l, { status: 'cancelled', reviewerId: req.user!.id, reviewerComment: comment, reviewedAt: nowIso() });
+    if (lead.leaveTypeId) {
+      const totalDays = sum(group.map((l) => l.days));
+      const year = Number(group[0]!.date.slice(0, 4));
+      applyMockBalanceChange(lead.employeeId, lead.leaveTypeId, year, 'used', -totalDays, 'reversal', comment, req.user!.id, lead.groupId);
+    }
+    return group;
   }, { roles: ['admin', 'manager'] }),
   route('DELETE', '/leave-requests/:id', (req) => {
-    const leave = db().leaves.find((l) => l.id === req.params.id);
-    if (!leave) throw notFound('Leave request');
-    if (leave.employeeId !== req.user!.id) throw forbidden();
-    if (leave.status !== 'pending') throw conflict('Only pending requests can be withdrawn.');
-    db().leaves = db().leaves.filter((l) => l.id !== leave.id);
+    const lead = db().leaves.find((l) => l.id === req.params.id);
+    if (!lead) throw notFound('Leave request');
+    if (lead.employeeId !== req.user!.id) throw forbidden();
+    if (lead.status !== 'pending') throw conflict('Only pending requests can be cancelled.');
+
+    const group = leaveGroup(lead.id);
+    for (const l of group) Object.assign(l, { status: 'cancelled', reviewedAt: nowIso() });
+    if (lead.leaveTypeId) {
+      const totalDays = sum(group.map((l) => l.days));
+      const year = Number(group[0]!.date.slice(0, 4));
+      applyMockBalanceChange(lead.employeeId, lead.leaveTypeId, year, 'pending', -totalDays, 'pending_release', 'Withdrawn by employee.', req.user!.id, lead.groupId);
+    }
   }),
 
   // ----------------------------------------------------------------- overtime

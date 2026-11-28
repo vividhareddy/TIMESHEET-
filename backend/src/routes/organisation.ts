@@ -25,7 +25,7 @@ const ENUMS = {
     opt('returned', 'Returned'),
     opt('rejected', 'Rejected'),
   ],
-  requestStatuses: [opt('pending', 'Pending'), opt('approved', 'Approved'), opt('rejected', 'Rejected')],
+  requestStatuses: [opt('pending', 'Pending'), opt('approved', 'Approved'), opt('rejected', 'Rejected'), opt('cancelled', 'Cancelled')],
   leaveDurations: [opt('full', 'Full Day'), opt('half', 'Half Day')],
   holidayTypes: [opt('public', 'Public holiday'), opt('state', 'State holiday'), opt('company', 'Company holiday')],
   overtimeApprovers: [opt('project_manager', 'Project manager of the project'), opt('reporting_manager', "Employee's reporting manager"), opt('admin', 'Administrator')],

@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Mail, MapPin, Pencil, Phone, Plus } from 'lucide-react';
+import { ArrowLeft, Mail, MapPin, Pencil, Phone, Plus, Scale } from 'lucide-react';
 import type { Allocation, Timesheet } from '@/types';
 import { useAppData } from '@/context/AppDataContext';
+import { useAsyncAction } from '@/hooks/useAsyncAction';
 import { useLookups, useReferenceData } from '@/hooks/useLookups';
 import { DAY_SHORT, formatDate, formatWeekRange, todayISO } from '@/utils/date';
 import { formatHours, percent, sum } from '@/utils/format';
@@ -12,6 +13,9 @@ import { Card, CardBody, CardHeader } from '@/components/common/Card';
 import { Button, IconButton } from '@/components/common/Button';
 import { Badge, StatusBadge } from '@/components/common/Badge';
 import { StackedBar } from '@/components/common/Charts';
+import { Modal } from '@/components/common/Modal';
+import { Field, Input, Select, Textarea } from '@/components/forms/FormControls';
+import { ApiError } from '@/services';
 import { EmployeeFormModal } from '@/components/forms/EmployeeFormModal';
 import { AllocationFormModal } from '@/components/forms/AllocationFormModal';
 import { TimesheetDetailModal } from '@/components/timesheet/TimesheetDetailModal';
@@ -19,13 +23,14 @@ import { LeaveRequestTable } from '@/components/tables/LeaveRequestTable';
 
 export function EmployeeDetailPage() {
   const { id } = useParams();
-  const { allocations, timesheets, leaves } = useAppData();
+  const { allocations, timesheets, leaves, leaveTypes, leaveBalances } = useAppData();
   const { employee, employeeName, calendarOf, project } = useLookups();
   const ref = useReferenceData();
   const emp = employee(id);
   const [editing, setEditing] = useState(false);
   const [alloc, setAlloc] = useState<Allocation | null | undefined>(undefined);
   const [viewing, setViewing] = useState<Timesheet | null>(null);
+  const [adjusting, setAdjusting] = useState(false);
 
   if (!emp) {
     return (
@@ -158,6 +163,21 @@ export function EmployeeDetailPage() {
         </Card>
 
         <Card className="xl:col-span-3">
+          <CardHeader title="Leave balances" actions={<Button size="sm" icon={Scale} onClick={() => setAdjusting(true)}>Adjust balance</Button>} />
+          <div className="flex flex-wrap gap-2 px-5 pb-5">
+            {leaveTypes.filter((t) => t.isActive).map((t) => {
+              const bal = leaveBalances.find((b) => b.employeeId === emp.id && b.leaveTypeId === t.id);
+              return (
+                <Badge key={t.id} tone={bal && bal.available < 0 ? 'red' : 'slate'}>
+                  {t.code}: {bal ? `${bal.available}d available` : '—'}
+                </Badge>
+              );
+            })}
+            {!leaveTypes.some((t) => t.isActive) && <span className="text-sm text-slate-500">No leave types configured yet.</span>}
+          </div>
+        </Card>
+
+        <Card className="xl:col-span-3">
           <CardHeader title="Leave history" />
           <LeaveRequestTable leaves={leaves.filter((l) => l.employeeId === emp.id)} showEmployee={false} />
         </Card>
@@ -166,6 +186,69 @@ export function EmployeeDetailPage() {
       <EmployeeFormModal open={editing} employee={emp} onClose={() => setEditing(false)} />
       <AllocationFormModal open={alloc !== undefined} allocation={alloc} defaults={{ employeeId: emp.id }} onClose={() => setAlloc(undefined)} />
       <TimesheetDetailModal timesheet={viewing} onClose={() => setViewing(null)} />
+      <AdjustBalanceModal open={adjusting} employeeId={emp.id} onClose={() => setAdjusting(false)} />
     </div>
+  );
+}
+
+function AdjustBalanceModal({ open, employeeId, onClose }: { open: boolean; employeeId: string; onClose: () => void }) {
+  const { leaveTypes, adjustLeaveBalance } = useAppData();
+  const { busy, run } = useAsyncAction();
+  const activeTypes = leaveTypes.filter((t) => t.isActive);
+  const [leaveTypeId, setLeaveTypeId] = useState(activeTypes[0]?.id ?? '');
+  const [amount, setAmount] = useState(0);
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    setError(null);
+    if (!leaveTypeId || !amount || !reason.trim()) {
+      setError('Select a leave type, a non-zero number of days and a reason.');
+      return;
+    }
+    const ok = await run(
+      () =>
+        adjustLeaveBalance({ employeeId, leaveTypeId, year: new Date().getFullYear(), amount, reason: reason.trim() }).catch((err: unknown) => {
+          setError(err instanceof ApiError ? err.message : 'Could not adjust the balance.');
+          throw err;
+        }),
+      { title: 'Leave balance adjusted' },
+    );
+    if (ok) {
+      setAmount(0);
+      setReason('');
+      onClose();
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      size="sm"
+      title="Adjust leave balance"
+      description="Every adjustment is logged with who made it, when and why."
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button loading={busy} onClick={submit}>Save adjustment</Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {error && <p className="text-sm text-rose-600">{error}</p>}
+        <Field label="Leave type" required>
+          <Select value={leaveTypeId} onChange={(e) => setLeaveTypeId(e.target.value)}>
+            {activeTypes.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.code})</option>)}
+          </Select>
+        </Field>
+        <Field label="Adjustment (days)" required hint="Positive to credit, negative to deduct.">
+          <Input type="number" step={0.5} value={amount} onChange={(e) => setAmount(Number(e.target.value))} />
+        </Field>
+        <Field label="Reason" required>
+          <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is this balance being adjusted?" />
+        </Field>
+      </div>
+    </Modal>
   );
 }

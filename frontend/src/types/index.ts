@@ -166,20 +166,96 @@ export interface WorkCalendar {
 // ---------------------------------------------------------------------- Leave
 
 export type LeaveDuration = 'full' | 'half';
+export type HalfSession = 'morning' | 'afternoon';
 export type RequestStatus = 'pending' | 'approved' | 'rejected';
+/** Leave-specific: a request can also be cancelled (withdrawn by the employee, or reversed after approval). */
+export type LeaveStatus = RequestStatus | 'cancelled';
 
 export interface LeaveRequest {
   id: string;
   employeeId: string;
+  /** Absent for a request made before leave types existed. */
+  leaveTypeId?: string;
+  /** Shared by every day of one Apply Leave submission (including single-day ones). */
+  groupId?: string;
   date: ISODate;
   duration: LeaveDuration;
-  /** Calculated from the employee's calendar — never entered manually. */
+  halfSession?: HalfSession;
+  /** Calculated from the employee's calendar — never entered manually. Drives timesheet expected hours. */
   hours: number;
+  /** 1 (full day) or 0.5 (half day). Drives the leave balance, independent of `hours`. */
+  days: number;
   reason: string;
-  status: RequestStatus;
+  status: LeaveStatus;
   appliedOn: string;
   reviewerId?: string;
   reviewerComment?: string;
+}
+
+// ------------------------------------------------------- Leave management
+
+export interface LeaveType {
+  id: string;
+  name: string;
+  code: string;
+  description: string;
+  annualEntitlement: number;
+  allowHalfDay: boolean;
+  requireDocument: boolean;
+  allowNegativeBalance: boolean;
+  allowCarryForward: boolean;
+  maxCarryForward: number;
+  isActive: boolean;
+  createdBy?: string;
+  updatedBy?: string;
+}
+
+export type LeaveCreditFrequency = 'monthly' | 'annual';
+
+export interface LeavePolicy {
+  id: string;
+  leaveTypeId: string;
+  country: CountryCode;
+  entitlement: number;
+  creditFrequency: LeaveCreditFrequency;
+  maxBalance: number | null;
+  allowCarryForward: boolean;
+  maxCarryForward: number;
+  effectiveDate: ISODate;
+  isActive: boolean;
+  createdBy?: string;
+  updatedBy?: string;
+}
+
+export interface LeaveBalance {
+  id: string;
+  employeeId: string;
+  leaveTypeId: string;
+  year: number;
+  entitlement: number;
+  carriedForward: number;
+  used: number;
+  pending: number;
+  adjusted: number;
+  /** entitlement + carriedForward + adjusted - used - pending. Always derived server-side, never stored. */
+  available: number;
+}
+
+export type LeaveBalanceTransactionType = 'credit' | 'debit' | 'pending_hold' | 'pending_release' | 'adjustment' | 'carry_forward' | 'reversal';
+
+export interface LeaveBalanceTransaction {
+  id: string;
+  employeeId: string;
+  leaveTypeId: string;
+  year: number;
+  type: LeaveBalanceTransactionType;
+  amount: number;
+  previousBalance: number;
+  newBalance: number;
+  reason: string;
+  performedBy?: string;
+  leaveRequestGroupId?: string;
+  createdAt: string;
 }
 
 // ------------------------------------------------------------------- Overtime
@@ -260,7 +336,7 @@ export interface ReferenceData {
   projectStatuses: SelectOption<ProjectStatus>[];
   entryStatuses: SelectOption<EntryStatus>[];
   timesheetStatuses: SelectOption<TimesheetStatus>[];
-  requestStatuses: SelectOption<RequestStatus>[];
+  requestStatuses: SelectOption<RequestStatus | 'cancelled'>[];
   leaveDurations: SelectOption<LeaveDuration>[];
   holidayTypes: SelectOption<HolidayType>[];
   overtimeApprovers: SelectOption<OvertimeApprover>[];

@@ -10,8 +10,10 @@ import type {
   Employee,
   EntryStatus,
   EntryType,
+  HalfSession,
   HolidayType,
   ISODate,
+  LeaveCreditFrequency,
   LeaveDuration,
   Project,
   ProjectStatus,
@@ -224,14 +226,52 @@ export interface CourseCatalog {
 }
 
 export interface LeaveApplyRequest {
-  date: ISODate;
+  leaveTypeId: string;
+  startDate: ISODate;
+  endDate: ISODate;
   duration: LeaveDuration;
+  halfSession?: HalfSession;
   reason: string;
 }
 
 export interface RequestReviewBody {
   status: Exclude<RequestStatus, 'pending'>;
   comment?: string;
+}
+
+// ---------------------------------------------------------- leave management
+
+export interface LeaveTypeInput {
+  name: string;
+  code: string;
+  description: string;
+  annualEntitlement: number;
+  allowHalfDay: boolean;
+  requireDocument: boolean;
+  allowNegativeBalance: boolean;
+  allowCarryForward: boolean;
+  maxCarryForward: number;
+  isActive: boolean;
+}
+
+export interface LeavePolicyInput {
+  leaveTypeId: string;
+  country: CountryCode;
+  entitlement: number;
+  creditFrequency: LeaveCreditFrequency;
+  maxBalance: number | null;
+  allowCarryForward: boolean;
+  maxCarryForward: number;
+  effectiveDate: ISODate;
+  isActive: boolean;
+}
+
+export interface LeaveBalanceAdjustInput {
+  employeeId: string;
+  leaveTypeId: string;
+  year: number;
+  amount: number;
+  reason: string;
 }
 
 // ---------------------------------------------------------------- overtime

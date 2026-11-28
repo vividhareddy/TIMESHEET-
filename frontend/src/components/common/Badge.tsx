@@ -33,6 +33,7 @@ const STATUS_TONES: Record<string, BadgeTone> = {
   approved: 'green',
   returned: 'violet',
   rejected: 'red',
+  cancelled: 'slate',
   // work progress (not_started/completed above are already shared with timesheet/project statuses)
   in_progress: 'blue',
   blocked: 'red',

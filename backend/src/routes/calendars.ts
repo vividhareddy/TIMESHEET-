@@ -1,9 +1,13 @@
 /** Work calendars and their holidays. Reads: any signed-in user. Writes: administrators. */
 import { Router } from 'express';
+import { withTransaction } from '../mongo.js';
 import { currentUser, requireAuth, requireRole } from '../auth.js';
 import { HttpError, assertId, assertValid, isISODate, str, uniqueViolation } from '../http.js';
+import { lockDoc } from '../data.js';
 import { CASE_INSENSITIVE, type Country } from '../models/common.js';
 import { Calendar, Holiday, type HOLIDAY_TYPES } from '../models/calendar.js';
+import { EmployeeModel } from '../models/employee.js';
+import { WorkLocation } from '../models/organisation.js';
 
 interface CalendarLean {
   _id: string;
@@ -105,6 +109,22 @@ calendarsRouter.get('/', async (_req, res) => {
   const calendars = await Calendar.find({ organisationId: currentUser(res).organisationId }).collation(CASE_INSENSITIVE).sort({ name: 1 }).lean<CalendarLean[]>();
   const holidays = await Holiday.find({ calendarId: { $in: calendars.map((c) => c._id) } }).sort({ date: 1 }).lean<HolidayLean[]>();
   res.json(calendars.map((c) => toCalendar(c, holidays)));
+});
+
+calendarsRouter.delete('/:id', requireRole('admin'), async (req, res) => {
+  const org = currentUser(res).organisationId;
+  const id = assertId(req.params.id, 'Calendar');
+  await withTransaction(async (session) => {
+    if (!(await lockDoc(Calendar, { organisationId: org, _id: id }, session))) throw new HttpError(404, 'Calendar not found.');
+    // MongoDB has no foreign keys, so the references a relational database would have enforced are checked here.
+    const used =
+      (await EmployeeModel.exists({ organisationId: org, calendarId: id }).session(session)) ||
+      (await WorkLocation.exists({ organisationId: org, defaultCalendarId: id }).session(session));
+    if (used) throw new HttpError(409, 'This calendar is assigned to employees or a work location and cannot be deleted. Reassign them first.');
+    await Holiday.deleteMany({ calendarId: id }).session(session);
+    await Calendar.deleteOne({ _id: id }).session(session);
+  });
+  res.status(204).end();
 });
 
 calendarsRouter.post('/', requireRole('admin'), async (req, res) => {

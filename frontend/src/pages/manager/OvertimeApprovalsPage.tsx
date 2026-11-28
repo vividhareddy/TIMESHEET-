@@ -12,7 +12,7 @@ export function OvertimeApprovalsPage() {
   const projects = useManagedProjects();
   const ref = useReferenceData();
   const { overtime, policy } = useAppData();
-  const [status, setStatus] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
+  const [status, setStatus] = useState<'pending' | 'approved' | 'rejected' | 'cancelled' | 'all'>('pending');
   const ids = new Set(projects.map((p) => p.id));
   const mine = overtime.filter((o) => ids.has(o.projectId));
   const shown = mine.filter((o) => status === 'all' || o.status === status);

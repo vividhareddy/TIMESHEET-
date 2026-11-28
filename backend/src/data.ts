@@ -4,6 +4,7 @@ import { EMPLOYEE_PUBLIC_FIELDS, EmployeeModel, employeeFromDoc, type Employee, 
 import { Calendar as CalendarModel, Holiday } from './models/calendar.js';
 import { AllocationModel } from './models/project.js';
 import { LeaveRequestModel } from './models/requests.js';
+import { LeaveType, LeavePolicy, LeaveBalance, LeaveBalanceTransaction } from './models/leave.js';
 import { TimesheetEvent, TimesheetModel } from './models/timesheet.js';
 import type { CalendarLike } from './lib/workCalc.js';
 
@@ -99,11 +100,15 @@ export async function loadAllocations(org: string, range?: { from?: string; to?:
 export interface LeaveRequest {
   id: string;
   employeeId: string;
+  leaveTypeId?: string;
+  groupId?: string;
   date: string;
   duration: 'full' | 'half';
+  halfSession?: 'morning' | 'afternoon';
   hours: number;
+  days: number;
   reason: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
   appliedOn: string;
   reviewerId?: string;
   reviewerComment?: string;
@@ -113,11 +118,15 @@ export interface LeaveRequest {
 export interface LeaveLean {
   _id: string;
   employeeId: string;
+  leaveTypeId?: string | null;
+  groupId?: string | null;
   date: string;
   duration: 'full' | 'half';
+  halfSession?: 'morning' | 'afternoon' | null;
   hours: number;
+  days: number;
   reason: string;
-  status: 'pending' | 'approved' | 'rejected' | 'withdrawn';
+  status: 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'cancelled';
   appliedOn: Date;
   reviewerId?: string | null;
   reviewerComment?: string | null;
@@ -128,11 +137,15 @@ export const toLeave = (d: LeaveLean): LeaveRequest =>
   compact<LeaveRequest>({
     id: d._id,
     employeeId: d.employeeId,
+    leaveTypeId: d.leaveTypeId,
+    groupId: d.groupId,
     date: d.date,
     duration: d.duration,
+    halfSession: d.halfSession,
     hours: d.hours,
+    days: d.days ?? 1,
     reason: d.reason,
-    status: d.status,
+    status: d.status === 'withdrawn' ? 'cancelled' : d.status,
     appliedOn: d.appliedOn.toISOString(),
     reviewerId: d.reviewerId,
     reviewerComment: d.reviewerComment,
@@ -143,6 +156,212 @@ export const toLeave = (d: LeaveLean): LeaveRequest =>
 export async function loadApprovedLeaves(org: string, from: string, to: string, tx?: Tx): Promise<LeaveRequest[]> {
   const docs = await LeaveRequestModel.find({ organisationId: org, status: 'approved', date: { $gte: from, $lte: to } }).session(tx ?? null).lean<LeaveLean[]>();
   return docs.map(toLeave);
+}
+
+// --------------------------------------------------------- leave management
+
+export interface LeaveType {
+  id: string;
+  name: string;
+  code: string;
+  description: string;
+  annualEntitlement: number;
+  allowHalfDay: boolean;
+  requireDocument: boolean;
+  allowNegativeBalance: boolean;
+  allowCarryForward: boolean;
+  maxCarryForward: number;
+  isActive: boolean;
+  createdBy?: string;
+  updatedBy?: string;
+}
+
+export interface LeaveTypeLean {
+  _id: string;
+  name: string;
+  code: string;
+  description: string;
+  annualEntitlement: number;
+  allowHalfDay: boolean;
+  requireDocument: boolean;
+  allowNegativeBalance: boolean;
+  allowCarryForward: boolean;
+  maxCarryForward: number;
+  isActive: boolean;
+  createdBy?: string | null;
+  updatedBy?: string | null;
+}
+
+export const toLeaveType = (d: LeaveTypeLean): LeaveType =>
+  compact<LeaveType>({
+    id: d._id,
+    name: d.name,
+    code: d.code,
+    description: d.description ?? '',
+    annualEntitlement: d.annualEntitlement,
+    allowHalfDay: d.allowHalfDay,
+    requireDocument: d.requireDocument,
+    allowNegativeBalance: d.allowNegativeBalance,
+    allowCarryForward: d.allowCarryForward,
+    maxCarryForward: d.maxCarryForward,
+    isActive: d.isActive,
+    createdBy: d.createdBy,
+    updatedBy: d.updatedBy,
+  });
+
+export async function loadLeaveTypes(org: string, tx?: Tx): Promise<LeaveType[]> {
+  const docs = await LeaveType.find({ organisationId: org }).sort({ name: 1 }).session(tx ?? null).lean<LeaveTypeLean[]>();
+  return docs.map(toLeaveType);
+}
+
+export interface LeavePolicy {
+  id: string;
+  leaveTypeId: string;
+  country: string;
+  entitlement: number;
+  creditFrequency: 'monthly' | 'annual';
+  maxBalance: number | null;
+  allowCarryForward: boolean;
+  maxCarryForward: number;
+  effectiveDate: string;
+  isActive: boolean;
+  createdBy?: string;
+  updatedBy?: string;
+}
+
+export interface LeavePolicyLean {
+  _id: string;
+  leaveTypeId: string;
+  country: string;
+  entitlement: number;
+  creditFrequency: 'monthly' | 'annual';
+  maxBalance?: number | null;
+  allowCarryForward: boolean;
+  maxCarryForward: number;
+  effectiveDate: string;
+  isActive: boolean;
+  createdBy?: string | null;
+  updatedBy?: string | null;
+}
+
+export const toLeavePolicy = (d: LeavePolicyLean): LeavePolicy =>
+  compact<LeavePolicy>({
+    id: d._id,
+    leaveTypeId: d.leaveTypeId,
+    country: d.country,
+    entitlement: d.entitlement,
+    creditFrequency: d.creditFrequency,
+    maxBalance: d.maxBalance ?? null,
+    allowCarryForward: d.allowCarryForward,
+    maxCarryForward: d.maxCarryForward,
+    effectiveDate: d.effectiveDate,
+    isActive: d.isActive,
+    createdBy: d.createdBy,
+    updatedBy: d.updatedBy,
+  });
+
+export async function loadLeavePolicies(org: string, tx?: Tx): Promise<LeavePolicy[]> {
+  const docs = await LeavePolicy.find({ organisationId: org }).sort({ effectiveDate: -1 }).session(tx ?? null).lean<LeavePolicyLean[]>();
+  return docs.map(toLeavePolicy);
+}
+
+export interface LeaveBalance {
+  id: string;
+  employeeId: string;
+  leaveTypeId: string;
+  year: number;
+  entitlement: number;
+  carriedForward: number;
+  used: number;
+  pending: number;
+  adjusted: number;
+  available: number;
+}
+
+export interface LeaveBalanceLean {
+  _id: string;
+  employeeId: string;
+  leaveTypeId: string;
+  year: number;
+  entitlement: number;
+  carriedForward: number;
+  used: number;
+  pending: number;
+  adjusted: number;
+}
+
+/** `available` is always derived, never stored, so it can never drift from the counters that make it up. */
+export const toLeaveBalance = (d: LeaveBalanceLean): LeaveBalance => ({
+  id: d._id,
+  employeeId: d.employeeId,
+  leaveTypeId: d.leaveTypeId,
+  year: d.year,
+  entitlement: d.entitlement,
+  carriedForward: d.carriedForward,
+  used: d.used,
+  pending: d.pending,
+  adjusted: d.adjusted,
+  available: Math.round((d.entitlement + d.carriedForward + d.adjusted - d.used - d.pending) * 100) / 100,
+});
+
+export async function loadLeaveBalances(org: string, year: number, employeeIds?: string[], tx?: Tx): Promise<LeaveBalance[]> {
+  const filter: Record<string, unknown> = { organisationId: org, year };
+  if (employeeIds) filter.employeeId = { $in: employeeIds };
+  const docs = await LeaveBalance.find(filter).session(tx ?? null).lean<LeaveBalanceLean[]>();
+  return docs.map(toLeaveBalance);
+}
+
+export interface LeaveBalanceTransaction {
+  id: string;
+  employeeId: string;
+  leaveTypeId: string;
+  year: number;
+  type: string;
+  amount: number;
+  previousBalance: number;
+  newBalance: number;
+  reason: string;
+  performedBy?: string;
+  leaveRequestGroupId?: string;
+  createdAt: string;
+}
+
+export interface LeaveBalanceTransactionLean {
+  _id: string;
+  employeeId: string;
+  leaveTypeId: string;
+  year: number;
+  type: string;
+  amount: number;
+  previousBalance: number;
+  newBalance: number;
+  reason: string;
+  performedBy?: string | null;
+  leaveRequestGroupId?: string | null;
+  createdAt: Date;
+}
+
+export const toLeaveBalanceTransaction = (d: LeaveBalanceTransactionLean): LeaveBalanceTransaction =>
+  compact<LeaveBalanceTransaction>({
+    id: d._id,
+    employeeId: d.employeeId,
+    leaveTypeId: d.leaveTypeId,
+    year: d.year,
+    type: d.type,
+    amount: d.amount,
+    previousBalance: d.previousBalance,
+    newBalance: d.newBalance,
+    reason: d.reason,
+    performedBy: d.performedBy,
+    leaveRequestGroupId: d.leaveRequestGroupId,
+    createdAt: d.createdAt.toISOString(),
+  });
+
+export async function loadLeaveBalanceTransactions(org: string, employeeId?: string, tx?: Tx): Promise<LeaveBalanceTransaction[]> {
+  const filter: Record<string, unknown> = { organisationId: org };
+  if (employeeId) filter.employeeId = employeeId;
+  const docs = await LeaveBalanceTransaction.find(filter).sort({ createdAt: -1 }).limit(200).session(tx ?? null).lean<LeaveBalanceTransactionLean[]>();
+  return docs.map(toLeaveBalanceTransaction);
 }
 
 // ----------------------------------------------------------------- overtime

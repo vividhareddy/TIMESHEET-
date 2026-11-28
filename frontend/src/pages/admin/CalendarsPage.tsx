@@ -31,7 +31,7 @@ function timeZones(current: string): string[] {
 }
 
 export function CalendarsPage() {
-  const { calendars, leaves, employees, settings, updateCalendar, saveHoliday, deleteHoliday, saveEmployee } = useAppData();
+  const { calendars, leaves, employees, settings, updateCalendar, deleteCalendar, saveHoliday, deleteHoliday, saveEmployee } = useAppData();
   const { employeeName } = useLookups();
   const ref = useReferenceData();
   const { busy, run } = useAsyncAction();
@@ -42,6 +42,7 @@ export function CalendarsPage() {
   const [editingHoliday, setEditingHoliday] = useState<Holiday | null | undefined>(undefined);
   const [presetDate, setPresetDate] = useState<ISODate | undefined>();
   const [deleting, setDeleting] = useState<Holiday | null>(null);
+  const [deletingCalendar, setDeletingCalendar] = useState(false);
   const [schedule, setSchedule] = useState<CalendarInput | null>(null);
 
   useEffect(() => {
@@ -49,6 +50,7 @@ export function CalendarsPage() {
   }, [cal]);
 
   const members = useMemo(() => (cal ? employees.filter((e) => e.calendarId === cal.id && e.status === 'active') : []), [employees, cal]);
+  const assignedCount = useMemo(() => (cal ? employees.filter((e) => e.calendarId === cal.id).length : 0), [employees, cal]);
 
   const events = useMemo<CalendarEvent[]>(
     () =>
@@ -222,6 +224,10 @@ export function CalendarsPage() {
               <Button icon={Save} loading={busy} className="w-full" disabled={!scheduleDirty || !schedule.workingDays.length} onClick={() => run(() => updateCalendar(cal.id, schedule), { title: 'Calendar saved', message: schedule.name })}>
                 Save calendar
               </Button>
+              <Button icon={Trash2} variant="danger" className="w-full" disabled={assignedCount > 0} onClick={() => setDeletingCalendar(true)}>
+                Delete calendar
+              </Button>
+              {assignedCount > 0 && <p className="text-xs text-slate-500">Reassign all {assignedCount} employee(s) to another calendar before deleting this one.</p>}
             </CardBody>
           </Card>
 
@@ -292,6 +298,22 @@ export function CalendarsPage() {
           if (!deleting) return;
           const ok = await run(() => deleteHoliday(cal.id, deleting.id), { title: 'Holiday deleted' });
           if (ok) setDeleting(null);
+        }}
+      />
+      <ConfirmDialog
+        open={deletingCalendar}
+        title="Delete calendar?"
+        tone="danger"
+        confirmLabel="Delete"
+        busy={busy}
+        message={`${cal.name} and its ${cal.holidays.length} holiday(s) will be permanently deleted. This cannot be undone.`}
+        onCancel={() => setDeletingCalendar(false)}
+        onConfirm={async () => {
+          const ok = await run(() => deleteCalendar(cal.id), { title: 'Calendar deleted', message: cal.name });
+          if (ok) {
+            setDeletingCalendar(false);
+            setCalId('');
+          }
         }}
       />
     </div>

@@ -54,7 +54,7 @@ export function TeamCalendarPage() {
       </Card>
       <Card>
         <CardHeader title="Leave requests from your direct reports" description="Approve or reject leave. Approved leave reduces the employee's expected hours for that week." />
-        <LeaveRequestTable leaves={reportLeaves} emptyTitle="No leave requests from your direct reports" />
+        <LeaveRequestTable leaves={reportLeaves} detailed emptyTitle="No leave requests from your direct reports" />
       </Card>
     </div>
   );

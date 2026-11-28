@@ -3,7 +3,11 @@ import type {
   AppSettings,
   Department,
   Employee,
+  LeaveBalance,
+  LeaveBalanceTransaction,
+  LeavePolicy,
   LeaveRequest,
+  LeaveType,
   OvertimePolicy,
   OvertimeRequest,
   Project,
@@ -23,6 +27,10 @@ export interface MockDatabase {
   calendars: WorkCalendar[];
   timesheets: Timesheet[];
   leaves: LeaveRequest[];
+  leaveTypes: LeaveType[];
+  leavePolicies: LeavePolicy[];
+  leaveBalances: LeaveBalance[];
+  leaveBalanceTransactions: LeaveBalanceTransaction[];
   overtime: OvertimeRequest[];
   departments: Department[];
   workLocations: WorkLocation[];

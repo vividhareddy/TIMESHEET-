@@ -4,18 +4,36 @@ import { isoDate, js, jsonSchema, mondayDate, uuidId } from './common.js';
 
 // ----------------------------------------------------------- leave requests
 
-export const LEAVE_STATUSES = ['pending', 'approved', 'rejected', 'withdrawn'] as const;
+/**
+ * 'withdrawn' is frozen: it is never written by new code (kept only so historical documents keep
+ * validating) — an employee cancelling a pending request now gets 'cancelled', same as a manager/admin
+ * cancelling an approved one, so both are visible to the employee with one consistent status.
+ */
+export const LEAVE_STATUSES = ['pending', 'approved', 'rejected', 'withdrawn', 'cancelled'] as const;
 export const LEAVE_DURATIONS = ['full', 'half'] as const;
+export const HALF_SESSIONS = ['morning', 'afternoon'] as const;
 
-/** Withdrawn requests are kept with status 'withdrawn' (hidden from the API) instead of being deleted. */
+/**
+ * One row per calendar day of leave. A multi-day request is several rows sharing `groupId`, reviewed
+ * and cancelled together — this keeps every per-day working-day/holiday rule in lib/workCalc.ts, and
+ * the one-live-request-per-day unique index below, completely unchanged for a date range.
+ */
 const leaveRequestSchema = new Schema(
   {
     _id: uuidId,
     organisationId: { type: String, required: true, ref: 'Organisation' },
     employeeId: { type: String, required: true, ref: 'Employee' },
+    /** Null for a leave request predating leave types; shown as "Leave" with no category in that case. */
+    leaveTypeId: { type: String, default: null, ref: 'LeaveType' },
+    /** Shares one id with every other day of the same Apply Leave submission (including single-day ones). */
+    groupId: { type: String, default: null },
     date: isoDate(),
     duration: { type: String, required: true, enum: LEAVE_DURATIONS },
+    halfSession: { type: String, default: null, enum: [...HALF_SESSIONS, null] },
+    /** Hours deducted from expected timesheet hours for this day (see lib/workCalc.ts). */
     hours: { type: Number, required: true, min: [0.01, 'hours must be above 0.'] },
+    /** Days deducted from the leave balance for this one day: 1 (full) or 0.5 (half). Independent of `hours`. */
+    days: { type: Number, required: true, default: 1, min: 0.5, max: 1 },
     reason: { type: String, required: true },
     status: { type: String, required: true, enum: LEAVE_STATUSES, default: 'pending' },
     appliedOn: { type: Date, required: true, default: () => new Date() },
@@ -31,15 +49,20 @@ leaveRequestSchema.index(
   { name: 'leave_requests_active_day_key', unique: true, partialFilterExpression: { status: { $in: ['pending', 'approved'] } } },
 );
 leaveRequestSchema.index({ organisationId: 1, status: 1, date: -1 }, { name: 'leave_requests_organisation_idx' });
+leaveRequestSchema.index({ groupId: 1 }, { name: 'leave_requests_group_idx' });
 
 export type LeaveRequestDoc = InferSchemaType<typeof leaveRequestSchema>;
 export const LeaveRequestModel = model('LeaveRequest', leaveRequestSchema);
-export const leaveRequestValidator = jsonSchema(['organisationId', 'employeeId', 'date', 'duration', 'hours', 'reason', 'status', 'appliedOn'], {
+export const leaveRequestValidator = jsonSchema(['organisationId', 'employeeId', 'date', 'duration', 'hours', 'days', 'reason', 'status', 'appliedOn'], {
   organisationId: js.string,
   employeeId: js.string,
+  leaveTypeId: js.nullableString,
+  groupId: js.nullableString,
   date: js.isoDate,
   duration: js.enum(LEAVE_DURATIONS),
+  halfSession: { bsonType: ['string', 'null'], enum: [...HALF_SESSIONS, null] },
   hours: { bsonType: 'number', minimum: 0, exclusiveMinimum: true },
+  days: { bsonType: 'number', minimum: 0.5, maximum: 1 },
   reason: js.string,
   status: js.enum(LEAVE_STATUSES),
   appliedOn: js.date,

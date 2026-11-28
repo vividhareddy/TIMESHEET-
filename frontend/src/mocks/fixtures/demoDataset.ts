@@ -10,6 +10,7 @@ import type {
   Employee,
   EntryStatus,
   LeaveRequest,
+  LeaveType,
   OvertimeRequest,
   Timesheet,
   TimesheetEntry,
@@ -115,25 +116,37 @@ export function buildSampleDatabase(): MockDatabase {
   const calOf = (e: Employee) => calendars.find((c) => c.id === e.calendarId);
   const empById = (id: string) => employees.find((e) => e.id === id)!;
 
-  // ------------------------------------------------------------------ leave
-  const leaveSpecs: Array<[string, number, LeaveRequest['duration'], string, LeaveRequest['status'], string?]> = [
-    ['emp-05', -12, 'full', 'Family function in Vijayawada.', 'approved'],
-    ['emp-05', 9, 'half', 'Medical appointment in the afternoon.', 'pending'],
-    ['emp-07', -4, 'full', 'Personal errand — vehicle registration.', 'approved'],
-    ['emp-09', 11, 'full', 'Sister\'s graduation ceremony.', 'pending'],
-    ['emp-12', -18, 'half', 'Bank work.', 'rejected', 'UAT sign-off scheduled that afternoon — please pick another date.'],
-    ['emp-08', 15, 'full', 'Moving to a new apartment.', 'pending'],
-    ['emp-06', -25, 'full', 'Unwell — fever.', 'approved'],
+  // ------------------------------------------------------------- leave types
+  const leaveTypes: LeaveType[] = [
+    { id: 'lt-cl', name: 'Casual Leave', code: 'CL', description: 'Short-notice personal leave.', annualEntitlement: 12, allowHalfDay: true, requireDocument: false, allowNegativeBalance: false, allowCarryForward: false, maxCarryForward: 0, isActive: true },
+    { id: 'lt-sl', name: 'Sick Leave', code: 'SL', description: 'Leave for illness or medical appointments.', annualEntitlement: 10, allowHalfDay: true, requireDocument: true, allowNegativeBalance: true, allowCarryForward: false, maxCarryForward: 0, isActive: true },
+    { id: 'lt-el', name: 'Earned Leave', code: 'EL', description: 'Planned vacation, earned over the year.', annualEntitlement: 18, allowHalfDay: false, requireDocument: false, allowNegativeBalance: false, allowCarryForward: true, maxCarryForward: 10, isActive: true },
+    { id: 'lt-lop', name: 'Loss of Pay', code: 'LOP', description: 'Unpaid leave once other balances are exhausted.', annualEntitlement: 0, allowHalfDay: true, requireDocument: false, allowNegativeBalance: true, allowCarryForward: false, maxCarryForward: 0, isActive: true },
   ];
-  const leaves: LeaveRequest[] = leaveSpecs.map(([employeeId, offset, duration, reason, status, comment], i) => {
+
+  // ------------------------------------------------------------------ leave
+  const leaveSpecs: Array<[string, number, LeaveRequest['duration'], string, LeaveRequest['status'], string, string?]> = [
+    ['emp-05', -12, 'full', 'Family function in Vijayawada.', 'approved', 'lt-cl'],
+    ['emp-05', 9, 'half', 'Medical appointment in the afternoon.', 'pending', 'lt-sl'],
+    ['emp-07', -4, 'full', 'Personal errand — vehicle registration.', 'approved', 'lt-cl'],
+    ['emp-09', 11, 'full', 'Sister\'s graduation ceremony.', 'pending', 'lt-el'],
+    ['emp-12', -18, 'half', 'Bank work.', 'rejected', 'lt-cl', 'UAT sign-off scheduled that afternoon — please pick another date.'],
+    ['emp-08', 15, 'full', 'Moving to a new apartment.', 'pending', 'lt-el'],
+    ['emp-06', -25, 'full', 'Unwell — fever.', 'approved', 'lt-sl'],
+  ];
+  const leaves: LeaveRequest[] = leaveSpecs.map(([employeeId, offset, duration, reason, status, leaveTypeId, comment], i) => {
     const emp = empById(employeeId);
     const date = addDays(W, offset);
+    const groupId = `lv-grp-${i + 1}`;
     return {
       id: `lv-${i + 1}`,
       employeeId,
+      leaveTypeId,
+      groupId,
       date,
       duration,
       hours: leaveHours(emp, calOf(emp), duration),
+      days: duration === 'full' ? 1 : 0.5,
       reason,
       status,
       appliedOn: `${addDays(date, -10)}T09:15:00`,
@@ -286,6 +299,10 @@ export function buildSampleDatabase(): MockDatabase {
     calendars,
     timesheets,
     leaves,
+    leaveTypes,
+    leavePolicies: [],
+    leaveBalances: [],
+    leaveBalanceTransactions: [],
     overtime,
     departments: SAMPLE_DEPARTMENTS.map((name, i) => ({ id: `dep-${i + 1}`, name })),
     workLocations: SAMPLE_WORK_LOCATIONS.map((l, i) => ({
