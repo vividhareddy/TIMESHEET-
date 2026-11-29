@@ -24,12 +24,12 @@ import { workProgressRouter } from './routes/workProgress.js';
 import { LMS_MOUNT, lmsProxy, startLms, stopLms } from './lmsProxy.js';
 
 const PORT = config.port;
-const CORS_ORIGIN = config.corsOrigin;
+const CORS_ORIGINS = config.corsOrigins;
 
 export const app = express();
 // The LMS under /lms is proxied as-is (before the JSON body parser, so request bodies stream through untouched).
 app.use(lmsProxy);
-app.use(cors({ origin: CORS_ORIGIN }));
+app.use(cors({ origin: CORS_ORIGINS }));
 app.use(express.json({ limit: '100kb' }));
 
 /** Liveness check — does not touch the database. */
@@ -194,7 +194,7 @@ async function main(): Promise<void> {
   attachErrorHandler();
 
   server.listen(PORT, () => {
-    console.log(`[api] Server listening on http://localhost:${PORT} (CORS origin: ${CORS_ORIGIN})`);
+    console.log(`[api] Server listening on http://localhost:${PORT} (CORS origin: ${CORS_ORIGINS.join(', ')})`);
     console.log(`[api] Timesheet: http://localhost:${PORT}/   LMS: http://localhost:${PORT}${LMS_MOUNT}/`);
     void startDatabase();
     void startLms();

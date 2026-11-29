@@ -26,7 +26,10 @@ if (process.env.JWT_SECRET!.length < 32) {
 
 /** Typed configuration read from environment variables (backend/.env). */
 const port = Number(process.env.PORT) || 5032;
-const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5032';
+/** CORS_ORIGIN may be a comma-separated list (e.g. the backend's own origin plus a standalone frontend dev server's). */
+const corsOriginList = (process.env.CORS_ORIGIN || 'http://localhost:5032').split(',').map((o) => o.trim()).filter(Boolean);
+/** The primary origin, used as a fallback base for APP_PUBLIC_URL/LMS_URL (never the full allow-list). */
+const corsOrigin = corsOriginList[0] ?? 'http://localhost:5032';
 const trimSlash = (url: string) => url.trim().replace(/\/+$/, '');
 
 if (process.env.LMS_SSO_SECRET && process.env.LMS_SSO_SECRET.length < 32) {
@@ -37,6 +40,8 @@ if (process.env.LMS_SSO_SECRET && process.env.LMS_SSO_SECRET.length < 32) {
 export const config = {
   port,
   corsOrigin,
+  /** Full allow-list for the cors() middleware — see corsOriginList above. */
+  corsOrigins: corsOriginList,
   publicUrls: {
     /** Where the timesheet frontend is served (Keka sign-in returns the browser here). */
     app: trimSlash(process.env.APP_PUBLIC_URL || corsOrigin),
