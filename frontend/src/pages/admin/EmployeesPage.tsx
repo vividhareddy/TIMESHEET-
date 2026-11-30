@@ -6,7 +6,7 @@ import { useAppData } from '@/context/AppDataContext';
 import { useLookups, useReferenceData } from '@/hooks/useLookups';
 import { useTableState } from '@/hooks/useTableState';
 import { useAsyncAction } from '@/hooks/useAsyncAction';
-import { downloadCsv, formatHours, sum } from '@/utils/format';
+import { downloadBlob, downloadCsv, formatHours, sum } from '@/utils/format';
 import { activeAllocationsOn, allocationHealth } from '@/utils/timesheet';
 import { todayISO } from '@/utils/date';
 import { PageHeader, PersonCell } from '@/components/common/Misc';
@@ -24,6 +24,7 @@ export function EmployeesPage() {
   const ref = useReferenceData();
   const navigate = useNavigate();
   const { busy, run } = useAsyncAction();
+  const { busy: exportingExcel, run: runExcelExport } = useAsyncAction();
   const [editing, setEditing] = useState<Employee | null | undefined>(undefined);
   const [toggling, setToggling] = useState<Employee | null>(null);
   const [dept, setDept] = useState('all');
@@ -94,11 +95,23 @@ export function EmployeesPage() {
     },
   ];
 
-  const exportCsv = () =>
-    downloadCsv('employees.csv', [
-      ['Employee ID', 'Name', 'Email', 'Department', 'Designation', 'Location', 'Calendar', 'Manager', 'Role', 'Weekly target', 'Status'],
-      ...table.rows.map((e) => [e.employeeCode, e.name, e.email, e.department, e.designation, e.workLocation, calendarOf(e)?.name ?? '', e.managerId ? employeeName(e.managerId) : '', e.systemRole, e.weeklyCapacity, e.status]),
-    ]);
+  const employeeExportRows = (): [string[], ...Array<Array<string | number>>] => [
+    ['Employee ID', 'Name', 'Email', 'Department', 'Designation', 'Location', 'Calendar', 'Manager', 'Role', 'Weekly target', 'Status'],
+    ...table.rows.map((e) => [e.employeeCode, e.name, e.email, e.department, e.designation, e.workLocation, calendarOf(e)?.name ?? '', e.managerId ? employeeName(e.managerId) : '', e.systemRole, e.weeklyCapacity, e.status]),
+  ];
+
+  const exportCsv = () => downloadCsv('employees.csv', employeeExportRows());
+
+  const exportExcel = () => {
+    const rows = employeeExportRows();
+    void runExcelExport(async () => {
+      const { buildEmployeeWorkbook } = await import('./employeeWorkbook');
+      const buffer = await buildEmployeeWorkbook(rows).xlsx.writeBuffer();
+      downloadBlob('employees.xlsx', new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }));
+    }, { title: 'Employees exported', message: 'employees.xlsx' });
+  };
 
   return (
     <div>
@@ -107,7 +120,8 @@ export function EmployeesPage() {
         description="Manage employee records, reporting managers, calendars and status."
         actions={
           <>
-            <Button variant="secondary" icon={Download} onClick={exportCsv}>Export</Button>
+            <Button variant="secondary" icon={Download} onClick={exportCsv}>Export CSV</Button>
+            <Button variant="secondary" icon={Download} loading={exportingExcel} onClick={exportExcel}>Export Excel</Button>
             <Button icon={UserPlus} onClick={() => setEditing(null)}>Add employee</Button>
           </>
         }
