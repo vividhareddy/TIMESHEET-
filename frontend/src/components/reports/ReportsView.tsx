@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react';
 import { CheckCircle2, Clock, Download, Hourglass, Timer } from 'lucide-react';
 import type { EntryStatus, ISODate } from '@/types';
 import type { AllocationActualRow, EmployeeHoursRow, HoursReport, OvertimeSummaryRow, ProjectHoursRow, WeeklyHoursPoint } from '@/types/api';
@@ -9,7 +9,7 @@ import { useApiQuery } from '@/hooks/useApiQuery';
 import { useTableState } from '@/hooks/useTableState';
 import { reportService } from '@/services';
 import { addDays, currentWeekStart, formatShort, formatWeekRange } from '@/utils/date';
-import { cn, downloadCsv, formatHours, percent } from '@/utils/format';
+import { cn, downloadBlob, downloadCsv, formatHours, percent } from '@/utils/format';
 import { Card, CardBody, CardHeader } from '@/components/common/Card';
 import { Button } from '@/components/common/Button';
 import { Tabs, PersonCell, ProjectDot } from '@/components/common/Misc';
@@ -18,9 +18,10 @@ import { BarList, ColumnChart } from '@/components/common/Charts';
 import { FilterSelect } from '@/components/forms/FormControls';
 import { DataTable, TableToolbar, type Column } from '@/components/tables/DataTable';
 import { ErrorState, Spinner } from '@/components/common/StatusScreen';
+import { reportExportRows, type ReportTab } from './reportExportRows';
+import type { ExcelReportTable } from './reportWorkbook';
 
 type Period = 'last4' | 'last8' | 'last12' | 'current';
-type Tab = 'employees' | 'projects' | 'allocation' | 'approvals' | 'overtime';
 
 const PERIODS: Array<{ value: Period; label: string }> = [
   { value: 'last4', label: 'Last 4 weeks' },
@@ -40,30 +41,56 @@ function periodRange(p: Period): { from: ISODate; to: ISODate } {
 
 /** Reports are aggregated by the API (GET /reports/hours); this component only renders them. */
 export function ReportsView({ projectIds }: { projectIds?: string[] }) {
-  const { projects, timesheets, allocations, overtime } = useAppData();
+  const { employees, projects, timesheets, allocations, overtime } = useAppData();
   const toast = useToast();
   const [period, setPeriod] = useState<Period>('last4');
   const [projectFilter, setProjectFilter] = useState('all');
-  const [tab, setTab] = useState<Tab>('employees');
+  const [tab, setTab] = useState<ReportTab>('employees');
+  const excelTable = useRef<() => ExcelReportTable>(null);
+  const [exportingExcel, setExportingExcel] = useState(false);
   const range = periodRange(period);
+  const filterKey = `${range.from}:${range.to}:${projectFilter}`;
 
   const scopeProjects = useMemo(() => projects.filter((p) => !projectIds || projectIds.includes(p.id)), [projects, projectIds]);
   const report = useApiQuery(
-    () => reportService.hours({ ...range, projectId: projectFilter === 'all' ? undefined : projectFilter }),
-    [range.from, range.to, projectFilter, timesheets, allocations, overtime],
+    async () => ({
+      filterKey,
+      data: await reportService.hours({ ...range, projectId: projectFilter === 'all' ? undefined : projectFilter }),
+    }),
+    [filterKey, timesheets, allocations, overtime],
   );
 
-  const exportCsv = (r: HoursReport) => {
+  const exportData = !report.loading && !report.error && report.data?.filterKey === filterKey
+    ? report.data.data
+    : undefined;
+
+  const exportCsv = () => {
+    if (!exportData) return;
     const stamp = new Date().toISOString().slice(0, 10);
-    const map: Record<Tab, () => Array<Array<string | number>>> = {
-      employees: () => [['Employee', 'Projects', 'Expected', 'Allocated', 'Actual', 'Approved', 'Pending', 'Utilisation %'], ...r.employees.map((x) => [x.name, x.projects, x.expected, x.allocated, x.actual, x.approved, x.pending, percent(x.actual, x.expected)])],
-      projects: () => [['Project', 'Manager', 'Team', 'Allocated', 'Actual', 'Approved', 'Pending', 'Variance'], ...r.projects.map((x) => [x.name, x.managerName, x.team, x.allocated, x.actual, x.approved, x.pending, x.actual - x.allocated])],
-      allocation: () => [['Employee', 'Project', 'Allocated', 'Actual', 'Variance'], ...r.allocation.map((x) => [x.employeeName, x.projectName, x.allocated, x.actual, x.actual - x.allocated])],
-      approvals: () => [['Week', 'Approved', 'Pending', 'Returned', 'Rejected', 'Submitted hours'], ...r.weekly.map((w) => [w.weekStart, w.counts.approved ?? 0, w.counts.pending ?? 0, w.counts.returned ?? 0, w.counts.rejected ?? 0, w.actual])],
-      overtime: () => [['Employee', 'Approved', 'Pending', 'Rejected', 'Payable hours'], ...r.overtime.map((x) => [x.name, x.approved, x.pending, x.rejected, x.payable])],
-    };
-    downloadCsv(`${tab}-report-${stamp}.csv`, map[tab]());
-    toast.success('Report exported', `${tab}-report-${stamp}.csv`);
+    const filename = `${tab}-report-${stamp}.csv`;
+    downloadCsv(filename, reportExportRows(tab, exportData));
+    toast.success('Report exported', filename);
+  };
+
+  const exportExcel = async () => {
+    if (!exportData || exportingExcel) return;
+    const table = excelTable.current?.();
+    if (!table) return;
+    const designations = new Map(employees.map((employee) => [employee.id, employee.designation]));
+    const filename = `${table.tab}-report-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    setExportingExcel(true);
+    try {
+      const { buildReportWorkbook } = await import('./reportWorkbook');
+      const buffer = await buildReportWorkbook(table, designations).xlsx.writeBuffer();
+      downloadBlob(filename, new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }));
+      toast.success('Report exported', filename);
+    } catch {
+      toast.error('Unable to export Excel', 'Please try again.');
+    } finally {
+      setExportingExcel(false);
+    }
   };
 
   return (
@@ -76,9 +103,12 @@ export function ReportsView({ projectIds }: { projectIds?: string[] }) {
         <span className="text-xs text-slate-500">
           {range.from === range.to ? formatWeekRange(range.from) : `${formatWeekRange(range.from).split(' – ')[0]} – ${formatWeekRange(range.to).split(' – ')[1]}`}
         </span>
-        <div className="ml-auto">
-          <Button variant="secondary" icon={Download} disabled={!report.data} onClick={() => report.data && exportCsv(report.data)}>
+        <div className="ml-auto flex flex-wrap gap-2">
+          <Button variant="secondary" icon={Download} disabled={!exportData} onClick={exportCsv}>
             Export CSV
+          </Button>
+          <Button variant="secondary" icon={Download} disabled={!exportData || exportingExcel} onClick={() => void exportExcel()}>
+            {exportingExcel ? 'Exporting Excel…' : 'Export Excel'}
           </Button>
         </div>
       </div>
@@ -92,13 +122,13 @@ export function ReportsView({ projectIds }: { projectIds?: string[] }) {
           <div className="flex justify-center py-16"><Spinner label="Building report…" /></div>
         </Card>
       ) : (
-        <ReportBody report={report.data} tab={tab} onTab={setTab} />
+        <ReportBody report={report.data.data} tab={tab} onTab={setTab} excelTable={excelTable} />
       )}
     </div>
   );
 }
 
-function ReportBody({ report, tab, onTab }: { report: HoursReport; tab: Tab; onTab: (t: Tab) => void }) {
+function ReportBody({ report, tab, onTab, excelTable }: { report: HoursReport; tab: ReportTab; onTab: (t: ReportTab) => void; excelTable: RefObject<() => ExcelReportTable> }) {
   const ref = useReferenceData();
   const empTable = useTableState(report.employees, { accessors: { name: (r) => r.name, actual: (r) => r.actual, util: (r) => r.actual / (r.expected || 1) }, initialSort: { key: 'actual', direction: 'desc' } });
   const projTable = useTableState(report.projects, { accessors: { name: (r) => r.name, actual: (r) => r.actual } });
@@ -107,6 +137,26 @@ function ReportBody({ report, tab, onTab }: { report: HoursReport; tab: Tab; onT
 
   const variance = (v: number) => <span className={cn('tabular-nums', v > 0 ? 'text-amber-700' : v < 0 ? 'text-rose-600' : 'text-emerald-700')}>{v > 0 ? '+' : ''}{formatHours(v)}</span>;
   const reviewStatuses: EntryStatus[] = ['approved', 'pending', 'returned', 'rejected'];
+  const approvalRows = [...report.weekly].reverse();
+
+  useImperativeHandle(excelTable, () => () => {
+    switch (tab) {
+      case 'employees':
+        return { tab, rows: empTable.rows };
+      case 'projects':
+        return { tab, rows: projTable.rows };
+      case 'allocation':
+        return { tab, rows: allocTable.rows };
+      case 'approvals':
+        return {
+          tab,
+          rows: approvalRows,
+          statuses: reviewStatuses.map((status) => ({ status, label: ref.label(ref.entryStatuses, status) })),
+        };
+      case 'overtime':
+        return { tab, rows: otTable.rows, multiplier: report.overtimeMultiplier };
+    }
+  });
 
   const empCols: Column<EmployeeHoursRow>[] = [
     { key: 'name', header: 'Employee', sortable: true, render: (r) => <PersonCell name={r.name} sub={r.designation} /> },
@@ -194,46 +244,48 @@ function ReportBody({ report, tab, onTab }: { report: HoursReport; tab: Tab; onT
         ]}
       />
 
-      {tab === 'employees' && (
-        <Card>
-          <DataTable columns={empCols} rows={empTable.rows} rowKey={(r) => r.employeeId} sort={empTable.sort} onSort={empTable.toggleSort} emptyTitle="No hours recorded in this period" />
-        </Card>
-      )}
-      {tab === 'projects' && (
-        <div className="grid gap-5 xl:grid-cols-[1fr_2fr]">
+      <div>
+        {tab === 'employees' && (
           <Card>
-            <CardHeader title="Hours by project" />
-            <CardBody>
-              {report.projects.length ? (
-                <BarList data={report.projects.map((r) => ({ label: r.name, value: r.actual, secondary: r.allocated, color: r.color }))} legend={{ primary: 'Actual', secondary: 'Allocated' }} />
-              ) : (
-                <p className="text-sm text-slate-500">No projects in scope.</p>
-              )}
-            </CardBody>
+            <DataTable columns={empCols} rows={empTable.rows} rowKey={(r) => r.employeeId} sort={empTable.sort} onSort={empTable.toggleSort} emptyTitle="No hours recorded in this period" />
           </Card>
+        )}
+        {tab === 'projects' && (
+          <div className="grid gap-5 xl:grid-cols-[1fr_2fr]">
+            <Card>
+              <CardHeader title="Hours by project" />
+              <CardBody>
+                {report.projects.length ? (
+                  <BarList data={report.projects.map((r) => ({ label: r.name, value: r.actual, secondary: r.allocated, color: r.color }))} legend={{ primary: 'Actual', secondary: 'Allocated' }} />
+                ) : (
+                  <p className="text-sm text-slate-500">No projects in scope.</p>
+                )}
+              </CardBody>
+            </Card>
+            <Card>
+              <DataTable columns={projCols} rows={projTable.rows} rowKey={(r) => r.projectId} sort={projTable.sort} onSort={projTable.toggleSort} emptyTitle="No projects in scope" />
+            </Card>
+          </div>
+        )}
+        {tab === 'allocation' && (
           <Card>
-            <DataTable columns={projCols} rows={projTable.rows} rowKey={(r) => r.projectId} sort={projTable.sort} onSort={projTable.toggleSort} emptyTitle="No projects in scope" />
+            <TableToolbar>
+              <span className="text-sm text-slate-500">Allocated hours are summed across the weeks in the selected period.</span>
+            </TableToolbar>
+            <DataTable columns={allocCols} rows={allocTable.rows} rowKey={(r) => `${r.employeeId}|${r.projectId}`} sort={allocTable.sort} onSort={allocTable.toggleSort} emptyTitle="No allocations in this period" />
           </Card>
-        </div>
-      )}
-      {tab === 'allocation' && (
-        <Card>
-          <TableToolbar>
-            <span className="text-sm text-slate-500">Allocated hours are summed across the weeks in the selected period.</span>
-          </TableToolbar>
-          <DataTable columns={allocCols} rows={allocTable.rows} rowKey={(r) => `${r.employeeId}|${r.projectId}`} sort={allocTable.sort} onSort={allocTable.toggleSort} emptyTitle="No allocations in this period" />
-        </Card>
-      )}
-      {tab === 'approvals' && (
-        <Card>
-          <DataTable columns={weekCols} rows={[...report.weekly].reverse()} rowKey={(r) => r.weekStart} />
-        </Card>
-      )}
-      {tab === 'overtime' && (
-        <Card>
-          <DataTable columns={otCols} rows={otTable.rows} rowKey={(r) => r.employeeId} sort={otTable.sort} onSort={otTable.toggleSort} emptyTitle="No overtime in this period" />
-        </Card>
-      )}
+        )}
+        {tab === 'approvals' && (
+          <Card>
+            <DataTable columns={weekCols} rows={approvalRows} rowKey={(r) => r.weekStart} />
+          </Card>
+        )}
+        {tab === 'overtime' && (
+          <Card>
+            <DataTable columns={otCols} rows={otTable.rows} rowKey={(r) => r.employeeId} sort={otTable.sort} onSort={otTable.toggleSort} emptyTitle="No overtime in this period" />
+          </Card>
+        )}
+      </div>
     </>
   );
 }

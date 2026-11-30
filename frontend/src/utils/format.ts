@@ -49,7 +49,10 @@ export function downloadCsv(filename: string, rows: Array<Array<string | number>
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const csv = rows.map((r) => r.map(escape).join(',')).join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  downloadBlob(filename, new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+}
+
+export function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
