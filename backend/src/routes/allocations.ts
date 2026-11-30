@@ -7,12 +7,13 @@ import type { ClientSession } from 'mongoose';
 import { withTransaction } from '../mongo.js';
 import { currentUser, requireAuth, requireRole, type AuthUser } from '../auth.js';
 import { HttpError, assertId, assertValid, isISODate, isUuid, str } from '../http.js';
-import { lockDoc, toAllocation, type AllocationLean } from '../data.js';
-import { EmployeeModel } from '../models/employee.js';
+import { loadApprovedLeaves, loadCalendars, lockDoc, toAllocation, type AllocationLean } from '../data.js';
+import { EmployeeModel, type EmployeeLean } from '../models/employee.js';
 import { AllocationModel, Project } from '../models/project.js';
 import { TimesheetModel } from '../models/timesheet.js';
 import { managedProjectIds, teamEmployeeIds } from '../scope.js';
-import { addDays } from '../lib/dates.js';
+import { addDays, currentWeekStart, startOfWeek } from '../lib/dates.js';
+import { expectedWeekHours } from '../lib/workCalc.js';
 
 interface AllocationInput {
   employeeId: string;
@@ -69,7 +70,9 @@ async function validateAllocation(session: ClientSession, user: AuthUser, body: 
   const project = await lockDoc<ProjectRef>(Project, { organisationId: org, _id: input.projectId }, session);
   assertCanManageProject(user, project);
 
-  const emp = isUuid(input.employeeId) ? await lockDoc<{ status: string }>(EmployeeModel, { organisationId: org, _id: input.employeeId }, session) : null;
+  const emp = isUuid(input.employeeId)
+    ? await lockDoc<Pick<EmployeeLean, '_id' | 'status' | 'weeklyCapacity' | 'calendarId'>>(EmployeeModel, { organisationId: org, _id: input.employeeId }, session)
+    : null;
   if (!emp || emp.status !== 'active') errors.employeeId = 'Select an active employee.';
 
   if (!project) errors.projectId = 'Select a project.';
@@ -94,6 +97,30 @@ async function validateAllocation(session: ClientSession, user: AuthUser, body: 
     endDate: { $gte: input.startDate },
   }).session(session);
   if (overlap) throw new HttpError(409, 'Overlapping allocation.', { projectId: 'This employee already has an overlapping allocation to this project.' });
+
+  // Total allocated hours across all of this employee's projects must not exceed their expected hours
+  // for the week this allocation is (or will be) active — "today", or the allocation's own start week
+  // if it hasn't started yet. Re-derived server-side; the client's own total is never trusted.
+  if (emp) {
+    const checkWeekStart = [currentWeekStart(), startOfWeek(input.startDate)].sort().pop()!;
+    const checkWeekEnd = addDays(checkWeekStart, 6);
+    const [calendars, leaves, others] = await Promise.all([
+      loadCalendars(org, session),
+      loadApprovedLeaves(org, checkWeekStart, checkWeekEnd, session),
+      AllocationModel.find({
+        employeeId: input.employeeId,
+        ...(id ? { _id: { $ne: id } } : {}),
+        startDate: { $lte: checkWeekEnd },
+        endDate: { $gte: checkWeekStart },
+      }).select('weeklyHours').session(session).lean<Array<{ weeklyHours: number }>>(),
+    ]);
+    const expected = expectedWeekHours({ id: emp._id, weeklyCapacity: emp.weeklyCapacity }, calendars.get(emp.calendarId ?? ''), leaves.filter((l) => l.employeeId === input.employeeId), checkWeekStart);
+    const total = others.reduce((s, a) => s + a.weeklyHours, 0) + input.weeklyHours;
+    if (total > expected) {
+      throw new HttpError(400, `This would allocate ${total}h against ${expected}h expected for the week of ${checkWeekStart} — reduce hours on this or another project first.`);
+    }
+  }
+
   return input;
 }
 
@@ -150,7 +177,7 @@ allocationsRouter.put('/:id', requireRole('admin', 'manager'), async (req, res) 
 
     const doc = await AllocationModel.findOneAndUpdate(
       { organisationId: user.organisationId, _id: id },
-      { $set: { projectRole: a.projectRole, weeklyHours: a.weeklyHours, startDate: a.startDate, endDate: a.endDate } },
+      { $set: { projectRole: a.projectRole, weeklyHours: a.weeklyHours, startDate: a.startDate, endDate: a.endDate, updatedBy: user.id } },
       { session, returnDocument: 'after', runValidators: true },
     ).lean<AllocationLean>();
     return doc!;

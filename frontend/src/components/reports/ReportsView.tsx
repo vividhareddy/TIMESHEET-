@@ -163,6 +163,8 @@ function ReportBody({ report, tab, onTab, excelTable }: { report: HoursReport; t
     { key: 'projects', header: 'Projects', align: 'right', render: (r) => r.projects },
     { key: 'expected', header: 'Expected', align: 'right', render: (r) => formatHours(r.expected) },
     { key: 'allocated', header: 'Allocated', align: 'right', render: (r) => formatHours(r.allocated) },
+    { key: 'allocPct', header: 'Allocation %', align: 'right', render: (r) => (r.expected ? `${percent(r.allocated, r.expected)}%` : '—') },
+    { key: 'unallocated', header: 'Unallocated', align: 'right', render: (r) => formatHours(Math.max(0, r.expected - r.allocated)) },
     { key: 'actual', header: 'Actual', align: 'right', sortable: true, render: (r) => <span className="font-semibold">{formatHours(r.actual)}</span> },
     { key: 'approved', header: 'Approved', align: 'right', render: (r) => formatHours(r.approved) },
     { key: 'pending', header: 'Pending', align: 'right', render: (r) => formatHours(r.pending) },

@@ -29,6 +29,19 @@ export const currentWeekStart = (): string => startOfWeek(todayISO());
 /** Monday … Sunday of the week. */
 export const weekDates = (weekStart: string): string[] => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
 
+/** The 1st of the month containing the date. */
+export function startOfMonth(iso: string): string {
+  const d = parse(iso);
+  return format(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)));
+}
+
+/** Every date (1st … last) of the month containing `monthStart` (any date in that month works). */
+export function datesInMonth(monthStart: string): string[] {
+  const start = parse(startOfMonth(monthStart));
+  const daysInMonth = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
+  return Array.from({ length: daysInMonth }, (_, i) => addDays(format(start), i));
+}
+
 export const rangesOverlap = (aStart: string, aEnd: string, bStart: string, bEnd: string): boolean => aStart <= bEnd && bStart <= aEnd;
 
 export const sum = (values: number[]): number => Math.round(values.reduce((a, b) => a + b, 0) * 100) / 100;

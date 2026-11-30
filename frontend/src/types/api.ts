@@ -92,7 +92,7 @@ export type ProjectStatusRequest = StatusChangeRequest<ProjectStatus>;
 
 // ------------------------------------------------------------- allocations
 
-export type AllocationInput = Omit<Allocation, 'id'>;
+export type AllocationInput = Omit<Allocation, 'id' | 'createdBy' | 'updatedBy' | 'createdAt' | 'updatedAt'>;
 
 export interface AllocationQuery {
   employeeId?: string;

@@ -104,3 +104,16 @@ export function monthMatrix(year: number, month: number): ISODate[] {
 export function weeksBack(count: number, from: ISODate = currentWeekStart()): ISODate[] {
   return Array.from({ length: count }, (_, i) => addDays(from, -7 * i));
 }
+
+/** The 1st of the month containing the date. */
+export function startOfMonth(date: ISODate): ISODate {
+  const d = parseISO(date);
+  return toISO(new Date(d.getFullYear(), d.getMonth(), 1));
+}
+
+/** Every date (1st … last) of the month containing `monthStart` (any date in that month works). */
+export function datesInMonth(monthStart: ISODate): ISODate[] {
+  const start = parseISO(startOfMonth(monthStart));
+  const daysInMonth = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+  return Array.from({ length: daysInMonth }, (_, i) => addDays(toISO(start), i));
+}

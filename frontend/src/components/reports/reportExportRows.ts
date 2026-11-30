@@ -9,9 +9,10 @@ export function reportExportRows(tab: ReportTab, report: HoursReport): ExportRow
   switch (tab) {
     case 'employees':
       return [
-        ['Employee', 'Projects', 'Expected', 'Allocated', 'Actual', 'Approved', 'Pending', 'Utilisation %'],
+        ['Employee', 'Projects', 'Expected', 'Allocated', 'Allocation %', 'Unallocated', 'Actual', 'Approved', 'Pending', 'Utilisation %'],
         ...report.employees.map((row) => [
-          row.name, row.projects, row.expected, row.allocated, row.actual, row.approved, row.pending,
+          row.name, row.projects, row.expected, row.allocated, row.expected ? percent(row.allocated, row.expected) : 0,
+          Math.max(0, row.expected - row.allocated), row.actual, row.approved, row.pending,
           percent(row.actual, row.expected),
         ]),
       ];

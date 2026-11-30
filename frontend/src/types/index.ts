@@ -58,6 +58,10 @@ export interface Allocation {
   weeklyHours: number;
   startDate: ISODate;
   endDate: ISODate;
+  createdBy: string | null;
+  updatedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 // ---------------------------------------------------------------- Timesheets

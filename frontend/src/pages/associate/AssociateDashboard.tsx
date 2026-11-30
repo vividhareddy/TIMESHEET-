@@ -1,12 +1,12 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, Bell, Briefcase, CalendarCheck, Clock, Hourglass, Target } from 'lucide-react';
+import { ArrowRight, Bell, Briefcase, CalendarCheck, CalendarClock, Clock, Hourglass, Target } from 'lucide-react';
 import { useAppData } from '@/context/AppDataContext';
 import { useCurrentUser, useLookups } from '@/hooks/useLookups';
 import { useNotifications } from '@/hooks/useNotifications';
 import { currentWeekStart, formatDate, formatWeekRange, todayISO, weeksBack } from '@/utils/date';
-import { cn, formatHours, sum } from '@/utils/format';
+import { cn, formatHours, percent } from '@/utils/format';
 import { allocationsForWeek, entryTotal, timesheetTotal } from '@/utils/timesheet';
-import { Alert, PageHeader, ProjectDot } from '@/components/common/Misc';
+import { Alert, PageHeader, ProgressBar, ProjectDot } from '@/components/common/Misc';
 import { SummaryStats } from '@/components/common/SummaryStats';
 import { useApiQuery } from '@/hooks/useApiQuery';
 import { reportService } from '@/services';
@@ -25,13 +25,15 @@ export function AssociateDashboard() {
   const W = currentWeekStart();
   const cal = calendarOf(user);
 
+  // Project assignment only determines which projects can be entered against — it carries no hourly
+  // target, so only project identity is used here, never `weeklyHours`.
   const allocs = allocationsForWeek(allocations, user.id, W);
   const ts = timesheets.find((t) => t.employeeId === user.id && t.weekStart === W);
   const pendingWeeks = timesheets.filter((t) => t.employeeId === user.id && t.entries.some((e) => e.status === 'pending'));
 
   const trend = weeksBack(6, W)
     .reverse()
-    .map((w) => ({ label: formatDate(w, { month: 'short', day: 'numeric' }), value: timesheetTotal(timesheets.find((t) => t.employeeId === user.id && t.weekStart === w)), secondary: sum(allocationsForWeek(allocations, user.id, w).map((a) => a.weeklyHours)) }));
+    .map((w) => ({ label: formatDate(w, { month: 'short', day: 'numeric' }), value: timesheetTotal(timesheets.find((t) => t.employeeId === user.id && t.weekStart === w)) }));
 
   const upcoming = [
     ...(cal?.holidays ?? []).filter((h) => h.isActive && h.date >= todayISO()).slice(0, 4).map((h) => ({ date: h.date, label: h.name, kind: 'Holiday' })),
@@ -50,10 +52,11 @@ export function AssociateDashboard() {
 
       <SummaryStats
         query={summary}
-        className="xl:grid-cols-5"
+        className="xl:grid-cols-4"
         stats={[
           { label: 'Assigned projects', icon: Briefcase, to: '/associate/projects', value: (s) => s.assignedProjects },
-          { label: 'Weekly target', icon: Target, tone: 'slate', value: (s) => formatHours(s.weeklyTarget), hint: (s) => `Expected ${formatHours(s.expectedHours)} after holidays/leave` },
+          { label: 'Weekly target', icon: Target, tone: 'slate', value: (s) => formatHours(s.weeklyTarget) },
+          { label: 'Expected hours', icon: CalendarClock, tone: 'blue', value: (s) => formatHours(s.expectedHours), hint: () => 'After holidays/leave' },
           { label: 'Hours entered', icon: Clock, tone: 'green', to: '/associate/timesheet', value: (s) => formatHours(s.enteredHours), hint: () => 'This week' },
           {
             label: 'Remaining expected',
@@ -65,6 +68,22 @@ export function AssociateDashboard() {
           { label: 'Submission status', icon: CalendarCheck, tone: 'violet', to: '/associate/submissions', value: (s) => <StatusBadge status={s.currentStatus} />, hint: (s) => `${s.entriesAwaitingApproval} entr${s.entriesAwaitingApproval === 1 ? 'y' : 'ies'} awaiting approval` },
         ]}
       />
+      {summary.data && (
+        <div className="mb-6 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-card">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
+            <span className="font-medium text-slate-700">Weekly progress</span>
+            <span className="text-slate-500">
+              {formatHours(summary.data.enteredHours)} of {formatHours(summary.data.expectedHours)} expected ·{' '}
+              <span className="font-semibold text-slate-700">{summary.data.expectedHours > 0 ? percent(summary.data.enteredHours, summary.data.expectedHours) : 0}%</span>
+            </span>
+          </div>
+          <ProgressBar
+            value={summary.data.enteredHours}
+            max={Math.max(summary.data.expectedHours, 1)}
+            tone={summary.data.enteredHours >= summary.data.expectedHours && summary.data.expectedHours > 0 ? 'green' : summary.data.enteredHours > summary.data.expectedHours ? 'amber' : 'blue'}
+          />
+        </div>
+      )}
       {!cal && (
         <Alert tone="warning" className="mb-6" title="No holiday calendar assigned">
           Holidays cannot be applied to your expected hours until an administrator assigns your calendar.
@@ -73,18 +92,18 @@ export function AssociateDashboard() {
 
       <div className="grid gap-5 xl:grid-cols-3">
         <Card className="xl:col-span-2">
-          <CardHeader title="This week by project" description="Entered hours against your allocation." />
+          <CardHeader title="This week by project" description="How your entered hours split across your assigned projects." />
           <CardBody>
             {allocs.length ? (
               <BarList
-                legend={{ primary: 'Entered', secondary: 'Allocated' }}
+                legend={{ primary: 'Entered' }}
                 data={allocs.map((a) => {
                   const e = ts?.entries.find((x) => x.projectId === a.projectId);
-                  return { label: <span className="flex items-center gap-2"><ProjectDot color={project(a.projectId)?.color ?? '#94a3b8'} />{project(a.projectId)?.name}</span>, value: e ? entryTotal(e) : 0, secondary: a.weeklyHours, color: project(a.projectId)?.color };
+                  return { label: <span className="flex items-center gap-2"><ProjectDot color={project(a.projectId)?.color ?? '#94a3b8'} />{project(a.projectId)?.name}</span>, value: e ? entryTotal(e) : 0, color: project(a.projectId)?.color };
                 })}
               />
             ) : (
-              <p className="text-sm text-slate-500">No allocations this week.</p>
+              <p className="text-sm text-slate-500">No assigned projects this week.</p>
             )}
           </CardBody>
         </Card>
@@ -108,7 +127,7 @@ export function AssociateDashboard() {
         </Card>
 
         <Card className="xl:col-span-2">
-          <CardHeader title="Weekly hours trend" description="Logged hours (blue) vs allocation (grey), last 6 weeks." />
+          <CardHeader title="Weekly hours trend" description="Logged hours against your weekly target, last 6 weeks." />
           <CardBody>
             <ColumnChart data={trend} target={user.weeklyCapacity} />
           </CardBody>

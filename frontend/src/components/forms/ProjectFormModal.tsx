@@ -146,7 +146,7 @@ export function ProjectFormModal({ open, project, onClose }: { open: boolean; pr
             <option value="no">Non-billable</option>
           </Select>
         </Field>
-        <Field label="Overtime acceptance" hint="Whether employees can request or be flagged for overtime on this project.">
+        <Field label="Overtime applicable" hint="Whether overtime is applicable to employees on this project — they can then request or be flagged for it.">
           <Select value={form.overtimeAccepted ? 'yes' : 'no'} onChange={(e) => set('overtimeAccepted', e.target.value === 'yes')}>
             <option value="no">Not Accepted</option>
             <option value="yes">Accepted</option>

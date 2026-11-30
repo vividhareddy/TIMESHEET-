@@ -63,6 +63,10 @@ export interface Allocation {
   weeklyHours: number;
   startDate: string;
   endDate: string;
+  createdBy: string | null;
+  updatedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AllocationLean {
@@ -73,6 +77,10 @@ export interface AllocationLean {
   weeklyHours: number;
   startDate: string;
   endDate: string;
+  createdBy?: string | null;
+  updatedBy?: string | null;
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 export const toAllocation = (d: AllocationLean): Allocation => ({
@@ -83,6 +91,10 @@ export const toAllocation = (d: AllocationLean): Allocation => ({
   weeklyHours: d.weeklyHours,
   startDate: d.startDate,
   endDate: d.endDate,
+  createdBy: d.createdBy ?? null,
+  updatedBy: d.updatedBy ?? null,
+  createdAt: (d.createdAt ?? new Date(0)).toISOString(),
+  updatedAt: (d.updatedAt ?? new Date(0)).toISOString(),
 });
 
 /** Allocations overlapping [from, to] (both optional). */

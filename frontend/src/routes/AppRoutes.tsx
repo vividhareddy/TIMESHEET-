@@ -19,7 +19,6 @@ import { AllocationsPage } from '@/pages/admin/AllocationsPage';
 import { AdminTimesheetsPage } from '@/pages/admin/AdminTimesheetsPage';
 import { AdminApprovalsPage } from '@/pages/admin/AdminApprovalsPage';
 import { CalendarsPage } from '@/pages/admin/CalendarsPage';
-import { AdminLeaveSettingsPage } from '@/pages/admin/AdminLeaveSettingsPage';
 import { OvertimePoliciesPage } from '@/pages/admin/OvertimePoliciesPage';
 import { AdminReportsPage } from '@/pages/admin/AdminReportsPage';
 import { SettingsPage } from '@/pages/admin/SettingsPage';
@@ -144,7 +143,6 @@ export function AppRoutes() {
         <Route path="timesheets" element={<AdminTimesheetsPage />} />
         <Route path="approvals" element={<AdminApprovalsPage />} />
         <Route path="calendars" element={<CalendarsPage />} />
-        <Route path="leave-settings" element={<AdminLeaveSettingsPage />} />
         <Route path="overtime-policies" element={<OvertimePoliciesPage />} />
         <Route path="reports" element={<AdminReportsPage />} />
         <Route path="settings" element={<SettingsPage />} />

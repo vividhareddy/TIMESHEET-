@@ -14,9 +14,9 @@ export function ProjectAllocationPage() {
   const toggleOvertime = async (id: string, name: string, accepted: boolean) => {
     try {
       await setProjectOvertimeAcceptance(id, accepted);
-      toast.success('Overtime acceptance updated', `${name}: ${accepted ? 'Accepted' : 'Not Accepted'}.`);
+      toast.success('Overtime applicability updated', `${name}: ${accepted ? 'Accepted' : 'Not Accepted'}.`);
     } catch (err) {
-      toast.error('Could not update overtime acceptance', err instanceof Error ? err.message : undefined);
+      toast.error('Could not update overtime applicability', err instanceof Error ? err.message : undefined);
     }
   };
 
@@ -26,7 +26,7 @@ export function ProjectAllocationPage() {
       {projects.length ? (
         <>
           <Card className="mb-5">
-            <CardHeader title="Overtime acceptance" description="Whether employees can request or be flagged for overtime on each of your projects." />
+            <CardHeader title="Overtime applicable" description="Whether overtime is applicable to employees on each of your projects." />
             <div className="divide-y divide-slate-100">
               {projects.map((p) => (
                 <div key={p.id} className="flex items-center justify-between gap-3 px-5 py-3">

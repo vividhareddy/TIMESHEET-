@@ -1,9 +1,10 @@
 /** Reference data, settings, employees, projects, allocations and calendars. */
 import type { Allocation, AppSettings, Employee, Holiday, LeaveType, OvertimePolicy, Project, ReferenceData, WorkCalendar } from '@/types';
 import type { AllocationInput, CalendarInput, EmployeeInput, HolidayInput, LeaveBalanceAdjustInput, LeaveTypeInput, ProjectInput, WorkLocationInput } from '@/types/api';
-import { rangesOverlap } from '@/utils/date';
+import { addDays, currentWeekStart, rangesOverlap, startOfWeek } from '@/utils/date';
+import { expectedWeekHours } from '@/utils/timesheet';
 import { badRequest, conflict, forbidden, newId, notFound, required, route } from '../http';
-import { applyMockBalanceChange, db, ensureMockBalance, managedProjectIds, teamEmployeeIds } from './scope';
+import { applyMockBalanceChange, calendarOf, db, ensureMockBalance, managedProjectIds, teamEmployeeIds } from './scope';
 
 const opt = <T extends string>(value: T, label: string) => ({ value, label });
 
@@ -118,6 +119,23 @@ function validateAllocation(user: Employee, body: AllocationInput, id?: string):
     (a) => a.id !== id && a.employeeId === body.employeeId && a.projectId === body.projectId && rangesOverlap(a.startDate, a.endDate, body.startDate, body.endDate),
   );
   if (overlap) throw conflict('Overlapping allocation.', { projectId: 'This employee already has an overlapping allocation to this project.' });
+
+  // Mirrors routes/allocations.ts: total allocated hours across all of this employee's projects must
+  // not exceed their expected hours for the week this allocation is (or will be) active.
+  if (emp) {
+    const checkWeekStart = [currentWeekStart(), startOfWeek(body.startDate)].sort().pop()!;
+    const checkWeekEnd = addDays(checkWeekStart, 6);
+    const leaves = db().leaves.filter((l) => l.employeeId === emp.id);
+    const expected = expectedWeekHours(emp, calendarOf(emp), leaves, checkWeekStart);
+    const others = db().allocations.filter(
+      (a) => a.id !== id && a.employeeId === body.employeeId && rangesOverlap(a.startDate, a.endDate, checkWeekStart, checkWeekEnd),
+    );
+    const total = others.reduce((s, a) => s + a.weeklyHours, 0) + (Number(body.weeklyHours) || 0);
+    if (total > expected) {
+      throw badRequest(`This would allocate ${total}h against ${expected}h expected for the week of ${checkWeekStart} — reduce hours on this or another project first.`);
+    }
+  }
+
   return { ...body, projectRole: body.projectRole?.trim() || 'Team member' };
 }
 
@@ -300,7 +318,8 @@ export const coreRoutes = [
     return list;
   }),
   route('POST', '/allocations', (req) => {
-    const a: Allocation = { ...validateAllocation(req.user!, req.body), id: newId('alc') };
+    const now = new Date().toISOString();
+    const a: Allocation = { ...validateAllocation(req.user!, req.body), id: newId('alc'), createdBy: req.user!.id, updatedBy: null, createdAt: now, updatedAt: now };
     db().allocations.push(a);
     return a;
   }, { roles: ['admin', 'manager'] }),
@@ -309,7 +328,14 @@ export const coreRoutes = [
     if (idx < 0) throw notFound('Allocation');
     const existing = db().allocations[idx];
     const body = { ...req.body, employeeId: existing.employeeId, projectId: existing.projectId } as AllocationInput;
-    db().allocations[idx] = { ...validateAllocation(req.user!, body, existing.id), id: existing.id };
+    db().allocations[idx] = {
+      ...validateAllocation(req.user!, body, existing.id),
+      id: existing.id,
+      createdBy: existing.createdBy,
+      updatedBy: req.user!.id,
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
     return db().allocations[idx];
   }, { roles: ['admin', 'manager'] }),
   route('DELETE', '/allocations/:id', (req) => {

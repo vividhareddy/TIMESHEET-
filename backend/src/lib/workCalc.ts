@@ -2,7 +2,7 @@
  * Working-time calculations. Server-side port of frontend/src/utils/timesheet.ts so the API and the
  * UI compute expected hours, leave hours and overtime identically. The server's result is authoritative.
  */
-import { addDays, rangesOverlap, sum, weekDates, weekday } from './dates.js';
+import { addDays, datesInMonth, rangesOverlap, sum, weekDates, weekday } from './dates.js';
 
 export interface CalendarLike {
   workingDays: number[];
@@ -72,17 +72,30 @@ export interface DayExpectation {
 }
 
 /** Per-day expected hours: scheduled, non-holiday days at the daily target, minus approved leave. */
-export function weekExpectations(emp: EmployeeLike, cal: CalendarLike | undefined, leaves: LeaveLike[], weekStart: string): DayExpectation[] {
+export function dayExpectations(emp: EmployeeLike, cal: CalendarLike | undefined, leaves: LeaveLike[], dates: string[]): DayExpectation[] {
   const daily = dailyTarget(emp, cal);
-  return weekDates(weekStart).map((date) => {
+  return dates.map((date) => {
     const working = isWorkingDay(cal, date);
     const leave = sum(leaves.filter((l) => l.employeeId === emp.id && l.date === date && l.status === 'approved').map((l) => l.hours));
     return { date, working, leaveHours: working ? leave : 0, expected: working ? Math.max(0, daily - leave) : 0 };
   });
 }
 
+export const weekExpectations = (emp: EmployeeLike, cal: CalendarLike | undefined, leaves: LeaveLike[], weekStart: string): DayExpectation[] =>
+  dayExpectations(emp, cal, leaves, weekDates(weekStart));
+
+/** Total expected hours over an arbitrary list of dates — the shared basis for both the weekly and
+ * monthly figures, so they can never drift apart from each other or from the per-day breakdown. */
+export const expectedHoursForRange = (emp: EmployeeLike, cal: CalendarLike | undefined, leaves: LeaveLike[], dates: string[]): number =>
+  sum(dayExpectations(emp, cal, leaves, dates).map((d) => d.expected));
+
 export const expectedWeekHours = (emp: EmployeeLike, cal: CalendarLike | undefined, leaves: LeaveLike[], weekStart: string): number =>
-  sum(weekExpectations(emp, cal, leaves, weekStart).map((d) => d.expected));
+  expectedHoursForRange(emp, cal, leaves, weekDates(weekStart));
+
+/** Same as expectedWeekHours but for the whole calendar month containing `monthStart` (any date in
+ * that month works) — used by the monthly view of project allocation, never for timesheet submission. */
+export const expectedMonthHours = (emp: EmployeeLike, cal: CalendarLike | undefined, leaves: LeaveLike[], monthStart: string): number =>
+  expectedHoursForRange(emp, cal, leaves, datesInMonth(monthStart));
 
 export function allocationsForWeek<A extends AllocationLike>(allocations: A[], employeeId: string, weekStart: string): A[] {
   const end = addDays(weekStart, 6);

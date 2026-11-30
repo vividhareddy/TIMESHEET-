@@ -3,10 +3,10 @@ import { useAppData } from '@/context/AppDataContext';
 import { useCurrentUser, useLookups } from '@/hooks/useLookups';
 import { currentWeekStart, formatDate, todayISO } from '@/utils/date';
 import { formatHours, percent, sum } from '@/utils/format';
-import { allocationHealth, entryTotal } from '@/utils/timesheet';
-import { PageHeader, ProgressBar, EmptyState, PersonCell } from '@/components/common/Misc';
+import { entryTotal } from '@/utils/timesheet';
+import { PageHeader, EmptyState, PersonCell } from '@/components/common/Misc';
 import { Card, CardBody, CardHeader } from '@/components/common/Card';
-import { Badge, StatusBadge } from '@/components/common/Badge';
+import { Badge } from '@/components/common/Badge';
 import { StackedBar } from '@/components/common/Charts';
 
 export function MyProjectsPage() {
@@ -29,10 +29,12 @@ export function MyProjectsPage() {
         <CardBody>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-medium text-slate-800">
-              Total allocation: {formatHours(total)} of {formatHours(user.weeklyCapacity)} ({percent(total, user.weeklyCapacity)}%)
+              Planned split across projects: {formatHours(total)} of {formatHours(user.weeklyCapacity)} weekly target ({percent(total, user.weeklyCapacity)}%)
             </p>
-            <StatusBadge status={allocationHealth(total, user.weeklyCapacity)} />
           </div>
+          <p className="mb-3 text-xs text-slate-500">
+            This is how your project time is planned to divide, not a cap — you can log your actual hours on any assigned project as the work requires.
+          </p>
           <StackedBar className="h-3" total={user.weeklyCapacity} segments={active.map((a) => ({ value: a.weeklyHours, color: project(a.projectId)?.color ?? '#94a3b8', label: project(a.projectId)?.name ?? '' }))} />
           <div className="mt-3 flex flex-wrap gap-4 text-xs text-slate-600">
             {active.map((a) => (
@@ -63,20 +65,13 @@ export function MyProjectsPage() {
                   <p className="text-sm text-slate-600">{p?.description}</p>
                   <div className="grid grid-cols-2 gap-3">
                     <div className="rounded-md bg-slate-50 px-3 py-2">
-                      <p className="text-xs text-slate-500">Allocated weekly</p>
+                      <p className="text-xs text-slate-500">Planned weekly</p>
                       <p className="text-lg font-semibold text-slate-900">{formatHours(a.weeklyHours)}</p>
                     </div>
                     <div className="rounded-md bg-slate-50 px-3 py-2">
-                      <p className="text-xs text-slate-500">Allocation</p>
-                      <p className="text-lg font-semibold text-slate-900">{percent(a.weeklyHours, user.weeklyCapacity)}%</p>
+                      <p className="text-xs text-slate-500 flex items-center gap-1"><Clock className="h-3.5 w-3.5" /> Logged this week</p>
+                      <p className="text-lg font-semibold text-slate-900">{formatHours(logged)}</p>
                     </div>
-                  </div>
-                  <div>
-                    <div className="mb-1 flex justify-between text-xs text-slate-500">
-                      <span className="flex items-center gap-1"><Clock className="h-3.5 w-3.5" /> This week</span>
-                      <span className="tabular-nums">{formatHours(logged)} / {formatHours(a.weeklyHours)}</span>
-                    </div>
-                    <ProgressBar value={logged} max={a.weeklyHours} tone={logged > a.weeklyHours ? 'amber' : 'blue'} />
                   </div>
                   <div className="space-y-2 border-t border-slate-100 pt-3 text-sm">
                     <div className="flex items-center gap-2 text-slate-500"><UserRound className="h-4 w-4" /> Project manager</div>

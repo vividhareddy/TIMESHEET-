@@ -11,8 +11,9 @@ import { useToast } from '@/context/ToastContext';
 import { useLookups } from '@/hooks/useLookups';
 import { ApiError } from '@/services';
 import { FALLBACK_PROJECT_COLOR } from '@/constants/ui';
-import { addDays, rangesOverlap, todayISO } from '@/utils/date';
+import { addDays, currentWeekStart, rangesOverlap, startOfWeek, todayISO } from '@/utils/date';
 import { formatHours, percent } from '@/utils/format';
+import { expectedWeekHours } from '@/utils/timesheet';
 
 interface Props {
   open: boolean;
@@ -27,8 +28,8 @@ type Errors = Partial<Record<keyof AllocationInput, string>>;
 
 /** Allocation create / edit. Overlap, date-range and permission rules are enforced by the API. */
 export function AllocationFormModal({ open, allocation, defaults, projectIds, onClose }: Props) {
-  const { employees, projects, allocations, saveAllocation } = useAppData();
-  const { project, employee } = useLookups();
+  const { employees, projects, allocations, leaves, saveAllocation } = useAppData();
+  const { project, employee, calendarOf } = useLookups();
   const toast = useToast();
   const [form, setForm] = useState<AllocationInput>(() => blank());
   const [errors, setErrors] = useState<Errors>({});
@@ -66,7 +67,11 @@ export function AllocationFormModal({ open, allocation, defaults, projectIds, on
     () => allocations.filter((a) => a.employeeId === form.employeeId && a.id !== allocation?.id && rangesOverlap(a.startDate, a.endDate, form.startDate, form.endDate)),
     [allocations, form.employeeId, allocation?.id, form.startDate, form.endDate],
   );
-  const capacity = emp?.weeklyCapacity ?? 0;
+  // Calendar + approved-leave adjusted expected hours for the week this allocation is (or will be)
+  // active — the same figure the backend uses to validate, and the same basis the Allocation Board uses.
+  const checkWeekStart = form.startDate ? [currentWeekStart(), startOfWeek(form.startDate)].sort().pop()! : currentWeekStart();
+  const capacity = emp ? expectedWeekHours(emp, calendarOf(emp), leaves, checkWeekStart) : 0;
+  const maxHours = Math.max(0, Math.floor(capacity));
   const totalWith = others.reduce((s, a) => s + a.weeklyHours, 0) + (Number(form.weeklyHours) || 0);
 
   const selectableProjects = projects.filter((p) => (projectIds ? projectIds.includes(p.id) : true) && (p.status === 'active' || p.id === form.projectId));
@@ -100,7 +105,7 @@ export function AllocationFormModal({ open, allocation, defaults, projectIds, on
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button onClick={submit} loading={busy} disabled={!projectAllowed}>{allocation ? 'Save changes' : 'Allocate'}</Button>
+          <Button onClick={submit} loading={busy} disabled={!projectAllowed || (!!emp && totalWith > capacity)}>{allocation ? 'Save changes' : 'Allocate'}</Button>
         </>
       }
     >
@@ -121,8 +126,12 @@ export function AllocationFormModal({ open, allocation, defaults, projectIds, on
         <Field label="Project role">
           <Input value={form.projectRole} onChange={(e) => set('projectRole', e.target.value)} placeholder="e.g. Developer, QA, Analyst" />
         </Field>
-        <Field label="Allocated weekly hours" required error={errors.weeklyHours} hint={emp ? `${percent(form.weeklyHours, capacity)}% of ${formatHours(capacity)} weekly capacity` : undefined}>
-          <Input type="number" min={0.5} max={60} step={0.5} value={form.weeklyHours} onChange={(e) => set('weeklyHours', Number(e.target.value))} invalid={!!errors.weeklyHours} />
+        <Field label="Allocated weekly hours" required error={errors.weeklyHours} hint={emp ? `${percent(form.weeklyHours, capacity)}% of ${formatHours(capacity)} expected this week` : 'Select an employee to see their expected hours'}>
+          <Select value={String(form.weeklyHours)} onChange={(e) => set('weeklyHours', Number(e.target.value))} disabled={!emp} invalid={!!errors.weeklyHours}>
+            {Array.from({ length: Math.max(form.weeklyHours, maxHours) + 1 }, (_, h) => (
+              <option key={h} value={h}>{h} hour{h === 1 ? '' : 's'}</option>
+            ))}
+          </Select>
         </Field>
         <Field label="Start date" required>
           <Input type="date" value={form.startDate} onChange={(e) => set('startDate', e.target.value)} />
@@ -157,7 +166,7 @@ export function AllocationFormModal({ open, allocation, defaults, projectIds, on
           </ul>
           {totalWith > capacity && (
             <Alert tone="danger" className="mt-3">
-              Over-allocated by {formatHours(totalWith - capacity)}. You can still save, but the employee will be flagged.
+              Exceeds expected hours by {formatHours(totalWith - capacity)} — reduce hours on this or another project before saving.
             </Alert>
           )}
           {totalWith < capacity && (

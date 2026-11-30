@@ -147,6 +147,13 @@ function saveOwnTimesheet(user: Employee, body: SaveTimesheetRequest, submit: bo
     const editable = entries.filter((e) => !isEntryLocked(e.status));
     if (!editable.length) throw conflict('All entries for this week are already submitted.');
     if (sum(editable.map(entryTotal)) <= 0) throw badRequest('Enter your project hours before submitting.');
+    // Mirrors routes/timesheets.ts: the adjusted weekly target (daily target × working days, minus
+    // approved leave/holiday hours) must be met before submitting.
+    const weeklyExpected = expectedWeekHours(user, calendarOf(user), db().leaves, weekStart);
+    const weeklyEntered = sum(daily);
+    if (weeklyEntered < weeklyExpected) {
+      throw badRequest(`You have logged ${weeklyEntered}h this week, below your expected ${weeklyExpected}h (adjusted for approved leave and holidays). Enter at least ${weeklyExpected}h before submitting.`);
+    }
     if (settings.requireDescription) {
       const missing = editable.find((e) => entryTotal(e) > 0 && e.tasks.length === 0);
       if (missing) {

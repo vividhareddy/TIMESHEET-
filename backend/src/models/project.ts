@@ -71,6 +71,7 @@ const allocationSchema = new Schema(
     startDate: isoDate(),
     endDate: { ...isoDate(), validate: [isoDate().validate, endNotBeforeStart] },
     createdBy: { type: String, default: null, ref: 'Employee' },
+    updatedBy: { type: String, default: null, ref: 'Employee' },
   },
   { collection: 'allocations', timestamps: true },
 );
@@ -89,4 +90,5 @@ export const allocationValidator = jsonSchema(['organisationId', 'employeeId', '
   startDate: js.isoDate,
   endDate: js.isoDate,
   createdBy: js.nullableString,
+  updatedBy: js.nullableString,
 });

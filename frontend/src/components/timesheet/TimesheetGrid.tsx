@@ -1,10 +1,10 @@
 import { Fragment, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, Lock, MessageSquare, NotebookPen, Plane } from 'lucide-react';
-import type { Allocation, EntryType, TimesheetEntry, TimesheetTask } from '@/types';
+import type { EntryType, TimesheetEntry, TimesheetTask } from '@/types';
 import type { DayExpectation } from '@/utils/timesheet';
 import { dailyTotals, ENTRY_TYPE_LABEL, entryTotal, isEntryLocked } from '@/utils/timesheet';
 import { DAY_SHORT, formatDate, formatShort } from '@/utils/date';
-import { cn, formatHours, percent, roundToIncrement, sum } from '@/utils/format';
+import { cn, formatHours, roundToIncrement, sum } from '@/utils/format';
 import { useLookups } from '@/hooks/useLookups';
 import { useToast } from '@/context/ToastContext';
 import { StatusBadge } from '@/components/common/Badge';
@@ -20,8 +20,6 @@ interface TimesheetGridProps {
   entries: TimesheetEntry[];
   onChange: (entries: TimesheetEntry[]) => void;
   days: DayExpectation[];
-  allocations: Allocation[];
-  capacity: number;
   showWeekend: boolean;
   allowWeekendEntry: boolean;
   dailyThreshold: number;
@@ -39,8 +37,6 @@ export function TimesheetGrid({
   entries,
   onChange,
   days,
-  allocations,
-  capacity,
   showWeekend,
   allowWeekendEntry,
   dailyThreshold,
@@ -57,7 +53,6 @@ export function TimesheetGrid({
   const totals = dailyTotals(entries);
   const leaveRow = days.map((d) => d.leaveHours);
   const hasLeave = leaveRow.some((h) => h > 0);
-  const totalAllocated = sum(allocations.map((a) => a.weeklyHours));
 
   const toggle = (pid: string) =>
     setExpanded((s) => {
@@ -102,7 +97,7 @@ export function TimesheetGrid({
     });
   };
 
-  const colCount = dayIdx.length + 4;
+  const colCount = dayIdx.length + 3;
 
   return (
     <div className="relative overflow-x-auto">
@@ -110,7 +105,6 @@ export function TimesheetGrid({
         <thead>
           <tr className="border-b border-slate-200 bg-slate-50/80 text-xs text-slate-500">
             <th className="w-[230px] px-4 py-2.5 text-left font-semibold uppercase tracking-wide">Project</th>
-            <th className="px-2 py-2.5 text-right font-semibold uppercase tracking-wide">Allocated</th>
             {dayIdx.map((i) => {
               const d = days[i];
               const weekend = i > 4;
@@ -136,11 +130,9 @@ export function TimesheetGrid({
         <tbody className="divide-y divide-slate-100">
           {entries.map((e) => {
             const p = project(e.projectId);
-            const alloc = allocations.find((a) => a.projectId === e.projectId);
             const locked = readOnly || isEntryLocked(e.status);
             const isOpen = expanded.has(e.projectId) || invalidDescriptions?.has(e.projectId);
             const total = entryTotal(e);
-            const variance = alloc ? total - alloc.weeklyHours : 0;
             const taskCount = e.tasks.length;
             const blockedCount = e.tasks.filter((t) => t.status === 'blocked').length;
             return (
@@ -176,16 +168,6 @@ export function TimesheetGrid({
                         )}
                       </span>
                     </button>
-                  </td>
-                  <td className="px-2 py-2.5 text-right tabular-nums">
-                    {alloc ? (
-                      <>
-                        <div className="font-medium text-slate-700">{formatHours(alloc.weeklyHours)}</div>
-                        <div className="text-[11px] text-slate-400">{percent(alloc.weeklyHours, capacity)}%</div>
-                      </>
-                    ) : (
-                      <span className="text-xs text-slate-400">Not allocated</span>
-                    )}
                   </td>
                   {dayIdx.map((i) => {
                     const d = days[i];
@@ -238,12 +220,6 @@ export function TimesheetGrid({
                   })}
                   <td className="px-3 py-2.5 text-right tabular-nums">
                     <div className="font-semibold text-slate-800">{formatHours(total)}</div>
-                    {alloc && variance !== 0 && (
-                      <div className={cn('text-[11px]', variance > 0 ? 'text-amber-700' : 'text-slate-400')}>
-                        {variance > 0 ? '+' : ''}
-                        {formatHours(variance)}
-                      </div>
-                    )}
                   </td>
                   <td className="px-3 py-2.5">
                     <StatusBadge status={e.status} />
@@ -288,7 +264,6 @@ export function TimesheetGrid({
                   <Plane className="h-3.5 w-3.5" /> Approved leave
                 </span>
               </td>
-              <td className="px-2 py-2.5 text-right text-xs text-teal-700">Auto</td>
               {dayIdx.map((i) => (
                 <td key={i} className="px-1.5 py-2.5 text-center tabular-nums">
                   {leaveRow[i] ? formatHours(leaveRow[i], false) : <span className="text-teal-300">–</span>}
@@ -302,7 +277,6 @@ export function TimesheetGrid({
         <tfoot className="border-t-2 border-slate-200 bg-slate-50 text-sm">
           <tr>
             <td className="px-4 py-2.5 font-semibold text-slate-800">Daily total</td>
-            <td className="px-2 py-2.5 text-right font-semibold tabular-nums text-slate-600">{formatHours(totalAllocated)}</td>
             {dayIdx.map((i) => {
               const ot = overtimeByDay ? overtimeByDay[i] ?? 0 : totals[i] > (days[i].working ? dailyThreshold : 0) ? totals[i] - dailyThreshold : 0;
               const over = ot > 0;
@@ -324,7 +298,6 @@ export function TimesheetGrid({
           </tr>
           <tr className="text-xs text-slate-500">
             <td className="px-4 pb-3">Expected (calendar)</td>
-            <td />
             {dayIdx.map((i) => (
               <td key={i} className="px-1.5 pb-3 text-center tabular-nums">
                 {formatHours(days[i].expected, false)}

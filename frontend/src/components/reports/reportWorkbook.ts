@@ -33,10 +33,13 @@ function reportCells(table: ExcelReportTable, designations: ReadonlyMap<string, 
   switch (table.tab) {
     case 'employees':
       return {
-        columns: [['Employee'], ['Role'], ['Projects', COUNT], ['Expected', HOURS], ['Allocated', HOURS], ['Actual', HOURS], ['Approved', HOURS], ['Pending', HOURS], ['Utilisation', PERCENTAGE]],
+        columns: [
+          ['Employee'], ['Role'], ['Projects', COUNT], ['Expected', HOURS], ['Allocated', HOURS], ['Allocation %', PERCENTAGE],
+          ['Unallocated', HOURS], ['Actual', HOURS], ['Approved', HOURS], ['Pending', HOURS], ['Utilisation', PERCENTAGE],
+        ],
         rows: table.rows.map((r) => [
-          r.name, r.designation, r.projects, r.expected, r.allocated, r.actual, r.approved, r.pending,
-          ratio(r.actual, r.expected),
+          r.name, r.designation, r.projects, r.expected, r.allocated, ratio(r.allocated, r.expected),
+          Math.max(0, r.expected - r.allocated), r.actual, r.approved, r.pending, ratio(r.actual, r.expected),
         ]),
       };
     case 'projects':

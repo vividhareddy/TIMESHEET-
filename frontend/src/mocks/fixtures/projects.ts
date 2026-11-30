@@ -55,7 +55,7 @@ const a = (
   projectRole: string,
   startDate = '2025-07-01',
   endDate = '2026-12-31',
-): Allocation => ({ id, employeeId, projectId, weeklyHours, projectRole, startDate, endDate });
+): Allocation => ({ id, employeeId, projectId, weeklyHours, projectRole, startDate, endDate, createdBy: null, updatedBy: null, createdAt: '2025-07-01T00:00:00.000Z', updatedAt: '2025-07-01T00:00:00.000Z' });
 
 export const seedAllocations: Allocation[] = [
   a('alc-01', 'emp-05', 'prj-kore', 20, 'Lead Developer'),

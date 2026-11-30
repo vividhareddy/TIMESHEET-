@@ -13,7 +13,7 @@ import type {
   TimesheetStatus,
   WorkCalendar,
 } from '@/types';
-import { addDays, rangesOverlap, weekDates, weekday } from './date';
+import { addDays, datesInMonth, rangesOverlap, weekDates, weekday } from './date';
 import { sum } from './format';
 
 // ------------------------------------------------------------- Calendar math
@@ -60,14 +60,14 @@ export interface DayExpectation {
   expected: number;
 }
 
-export function weekExpectations(
+export function dayExpectations(
   employee: Employee,
   calendar: WorkCalendar | undefined,
   leaves: LeaveRequest[],
-  weekStart: ISODate,
+  dates: ISODate[],
 ): DayExpectation[] {
   const daily = dailyTarget(employee, calendar);
-  return weekDates(weekStart).map((date) => {
+  return dates.map((date) => {
     const holiday = findHoliday(calendar, date);
     const scheduled = calendar ? calendar.workingDays.includes(weekday(date)) : ![0, 6].includes(weekday(date));
     const working = scheduled && !holiday;
@@ -79,13 +79,34 @@ export function weekExpectations(
   });
 }
 
+export function weekExpectations(
+  employee: Employee,
+  calendar: WorkCalendar | undefined,
+  leaves: LeaveRequest[],
+  weekStart: ISODate,
+): DayExpectation[] {
+  return dayExpectations(employee, calendar, leaves, weekDates(weekStart));
+}
+
+/** Total expected hours over an arbitrary list of dates — the shared basis for both the weekly and
+ * monthly figures, so they can never drift apart from each other or from the per-day breakdown. */
+export function expectedHoursForRange(employee: Employee, calendar: WorkCalendar | undefined, leaves: LeaveRequest[], dates: ISODate[]): number {
+  return sum(dayExpectations(employee, calendar, leaves, dates).map((d) => d.expected));
+}
+
 export function expectedWeekHours(
   employee: Employee,
   calendar: WorkCalendar | undefined,
   leaves: LeaveRequest[],
   weekStart: ISODate,
 ): number {
-  return sum(weekExpectations(employee, calendar, leaves, weekStart).map((d) => d.expected));
+  return expectedHoursForRange(employee, calendar, leaves, weekDates(weekStart));
+}
+
+/** Same as expectedWeekHours but for the whole calendar month containing `monthStart` (any date in
+ * that month works) — used by the monthly view of project allocation, never for timesheet submission. */
+export function expectedMonthHours(employee: Employee, calendar: WorkCalendar | undefined, leaves: LeaveRequest[], monthStart: ISODate): number {
+  return expectedHoursForRange(employee, calendar, leaves, datesInMonth(monthStart));
 }
 
 // ------------------------------------------------------------ Allocation math

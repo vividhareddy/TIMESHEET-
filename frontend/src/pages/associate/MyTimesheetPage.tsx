@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Activity, CalendarClock, CheckCircle2, Clock, Copy, Hourglass, Info, Lock, Network, RotateCcw, Save, Send, Target, Undo2, XCircle } from 'lucide-react';
+import { Activity, CalendarClock, CheckCircle2, Clock, Copy, Hourglass, Info, Lock, RotateCcw, Save, Send, Target, Undo2, XCircle } from 'lucide-react';
 import type { ISODate, TimesheetEntry } from '@/types';
 import { useAppData } from '@/context/AppDataContext';
 import { useToast } from '@/context/ToastContext';
@@ -93,7 +93,6 @@ export function MyTimesheetPage() {
   );
   const hasWeekendHours = entries.some((e) => (e.hours[5] ?? 0) + (e.hours[6] ?? 0) > 0);
   const showWeekend = showWeekendToggle || hasWeekendHours;
-  const allocated = sum(weekAllocs.map((a) => a.weeklyHours));
   const halfDay = halfDayHours(user, calendar);
   const flagged = entries.filter((e) => e.managerComment && (e.status === 'returned' || e.status === 'rejected'));
   const previous = timesheets.find((t) => t.employeeId === user.id && t.weekStart === addDays(weekStart, -7));
@@ -105,6 +104,10 @@ export function MyTimesheetPage() {
     }
     if (totals.some((t) => t > 24)) {
       toast.error('Invalid daily total', 'A day cannot exceed 24 hours.');
+      return false;
+    }
+    if (total < expected) {
+      toast.error('Below expected hours', `You've logged ${formatHours(total)} of the ${formatHours(expected)} expected this week (adjusted for leave/holidays). Enter at least ${formatHours(expected - total)} more before submitting.`);
       return false;
     }
     if (settings.requireDescription) {
@@ -209,11 +212,10 @@ export function MyTimesheetPage() {
       </div>
 
       {/* Summary */}
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <StatCard label="Status" value={<StatusBadge status={status} />} icon={Activity} tone="slate" />
         <StatCard label="Weekly target" value={formatHours(user.weeklyCapacity)} icon={Target} tone="slate" />
         <StatCard label="Expected" value={formatHours(expected)} icon={CalendarClock} tone="blue" hint="After holidays / leave" />
-        <StatCard label="Allocated" value={formatHours(allocated)} icon={Network} tone="violet" />
         <StatCard label="Entered" value={formatHours(total)} icon={Clock} tone={total > expected ? 'amber' : 'green'} />
         <StatCard
           label={total > expected ? 'Additional hours' : 'Remaining'}
@@ -254,8 +256,6 @@ export function MyTimesheetPage() {
             entries={entries}
             onChange={setEntries}
             days={days}
-            allocations={weekAllocs}
-            capacity={user.weeklyCapacity}
             showWeekend={showWeekend}
             allowWeekendEntry={settings.allowWeekendEntry}
             dailyThreshold={policy.dailyThreshold}
@@ -359,11 +359,6 @@ export function MyTimesheetPage() {
               You are submitting <span className="font-semibold text-slate-800">{formatHours(total)}</span> for the week of {formatWeekRange(weekStart)} across{' '}
               {editable.filter((e) => sum(e.hours) > 0).length} project(s). Each project's hours go to its project manager for approval.
             </p>
-            {total < expected && (
-              <Alert tone="warning">
-                Entered hours are {formatHours(expected - total)} below your expected {formatHours(expected)} for this week.
-              </Alert>
-            )}
             {overtime.total > 0 && <Alert tone="warning">{formatHours(overtime.total)} will be flagged as additional (overtime) hours.</Alert>}
             <p className="text-xs text-slate-500">Submitted entries are locked until they are approved, returned or reopened.</p>
           </div>

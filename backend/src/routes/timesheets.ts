@@ -268,6 +268,13 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
         const editable = entries.filter((e) => !isEntryLocked(e.status));
         if (!editable.length) throw new HttpError(409, 'All entries for this week are already submitted.');
         if (sum(editable.map(entryTotal)) <= 0) throw new HttpError(400, 'Enter your project hours before submitting.');
+        // The employee's adjusted weekly target (daily target × working days, minus approved leave/holiday
+        // hours) must be met before submitting — re-checked here, not just previewed by the frontend.
+        const weeklyExpected = expectedWeekHours(user, calendar, leaves, weekStart);
+        const weeklyEntered = sum(daily);
+        if (weeklyEntered < weeklyExpected) {
+          throw new HttpError(400, `You have logged ${weeklyEntered}h this week, below your expected ${weeklyExpected}h (adjusted for approved leave and holidays). Enter at least ${weeklyExpected}h before submitting.`);
+        }
         if (settings.requireDescription) {
           const missing = editable.find((e) => entryTotal(e) > 0 && e.tasks.length === 0);
           if (missing) {
