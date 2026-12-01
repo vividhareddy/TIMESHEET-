@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
 import type { Notification, Role } from '@/types';
 import { useAppData } from '@/context/AppDataContext';
+import { useReviewNotifications } from '@/context/ReviewNotificationsContext';
 import { useCurrentUser, useLookups } from './useLookups';
-import { formatWeekRange, currentWeekStart } from '@/utils/date';
+import { formatWeekRange, currentWeekStart, formatDateTime } from '@/utils/date';
 import { deriveTimesheetStatus } from '@/utils/timesheet';
 
 export interface BadgeCounts {
@@ -13,13 +14,14 @@ export interface BadgeCounts {
 }
 
 /** Role-aware counts for sidebar badges and the notification menu. */
-export function useNotifications(): { counts: BadgeCounts; items: Notification[] } {
+export function useNotifications() {
   const user = useCurrentUser();
   const role = user.systemRole;
   const { timesheets, overtime, leaves, projects, employees } = useAppData();
   const { employeeName, projectName } = useLookups();
+  const { reviews, refreshReviews, setReviewRead } = useReviewNotifications();
 
-  return useMemo(() => {
+  const { items: reminders, counts } = useMemo(() => {
     const items: Notification[] = [];
     const counts: BadgeCounts = { approvals: 0, overtime: 0, returned: 0, leave: 0 };
     const r = role as Role;
@@ -44,8 +46,8 @@ export function useNotifications(): { counts: BadgeCounts; items: Notification[]
       const mine = timesheets.filter((t) => t.employeeId === user.id);
       for (const t of mine) {
         const status = deriveTimesheetStatus(t);
-        if (status === 'returned' || status === 'rejected') {
-          counts.returned += 1;
+        if (status === 'returned' || status === 'rejected') counts.returned += 1;
+        if (status === 'returned') {
           const entry = t.entries.find((e) => e.status === 'returned' || e.status === 'rejected');
           items.push({
             id: `n-ret-${t.id}`,
@@ -66,4 +68,23 @@ export function useNotifications(): { counts: BadgeCounts; items: Notification[]
     }
     return { counts, items };
   }, [role, user.id, timesheets, overtime, leaves, projects, employees, employeeName, projectName]);
+
+  const reviewItems = useMemo<Notification[]>(() => reviews.map((review) => ({
+    id: `review-${review.id}`,
+    title: `${review.projectName} hours ${review.status} — ${formatWeekRange(review.weekStart)}`,
+    description: [formatDateTime(review.at), review.comment].filter(Boolean).join(' · '),
+    to: role === 'associate' ? `/associate/timesheet?week=${review.weekStart}` : '',
+    tone: review.status === 'approved' ? 'success' : 'danger',
+    review,
+  })), [reviews, role]);
+
+  const unread = reviewItems.filter((item) => !item.review?.read);
+  return {
+    counts,
+    items: [...reminders, ...unread, ...reviewItems.filter((item) => item.review?.read)],
+    attention: [...reminders, ...unread],
+    unreadCount: unread.length,
+    refreshReviews,
+    setReviewRead,
+  };
 }

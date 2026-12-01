@@ -301,7 +301,11 @@ export const workflowRoutes = [
       if (entry.status !== 'pending') throw conflict('One or more entries are no longer pending. Refresh and try again.');
       return { ts, entry };
     });
+    const reviewed = new Set<string>();
     for (const { ts, entry } of targets) {
+      const key = `${ts.id}:${entry.projectId}`;
+      if (body.action !== 'returned' && reviewed.has(key)) continue;
+      reviewed.add(key);
       entry.status = body.action;
       entry.reviewedBy = req.user!.id;
       entry.reviewedAt = nowIso();

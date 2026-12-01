@@ -358,4 +358,15 @@ export interface Notification {
   description: string;
   to: string;
   tone: 'info' | 'warning' | 'success' | 'danger';
+  review?: TimesheetReviewNotification;
+}
+
+export interface TimesheetReviewNotification {
+  id: string;
+  projectName: string;
+  weekStart: ISODate;
+  status: 'approved' | 'rejected';
+  at: string;
+  comment: string | null;
+  read: boolean;
 }

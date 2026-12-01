@@ -45,7 +45,10 @@
       panel.appendChild(frame);
     }
     render();
-    if (isOpen) frame.focus();
+    if (isOpen) {
+      frame.focus();
+      frame.contentWindow?.postMessage({ type: 'timetrack-assistant:open' }, new URL(embedUrl, location.href).origin);
+    }
     else button.focus();
   }
 

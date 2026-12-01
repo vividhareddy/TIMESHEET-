@@ -547,7 +547,10 @@ approvalsRouter.post('/review', async (req, res) => {
       })),
       { session, ordered: true },
     );
-    await addEvents(session, targets.map(({ timesheet, entry }) => ({ timesheetId: timesheet._id, actorId: user.id, action: action as 'approved' | 'rejected' | 'returned', projectId: entry.projectId, comment })));
+    const eventTargets = action === 'returned'
+      ? targets
+      : [...new Map(targets.map((target) => [`${target.timesheet._id}:${target.entry.projectId}`, target])).values()];
+    await addEvents(session, eventTargets.map(({ timesheet, entry }) => ({ timesheetId: timesheet._id, actorId: user.id, action: action as 'approved' | 'rejected' | 'returned', projectId: entry.projectId, comment })));
     // Rejecting hours also rejects their auto-flagged overtime.
     if (action === 'rejected') {
       await OvertimeRequestModel.updateMany(

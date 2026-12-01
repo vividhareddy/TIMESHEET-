@@ -54,6 +54,7 @@ import {
   ApiError,
 } from '@/services';
 import { useSession } from './SessionContext';
+import { ReviewNotificationsProvider } from './ReviewNotificationsContext';
 import { ErrorScreen, LoadingScreen } from '@/components/common/StatusScreen';
 import { Button } from '@/components/common/Button';
 
@@ -400,7 +401,11 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     );
   }
   if (!value) return <LoadingScreen label="Loading workspace…" />;
-  return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;
+  return (
+    <AppDataContext.Provider value={value}>
+      <ReviewNotificationsProvider key={user?.id}>{children}</ReviewNotificationsProvider>
+    </AppDataContext.Provider>
+  );
 }
 
 /** For shared components that may render outside the data provider. */

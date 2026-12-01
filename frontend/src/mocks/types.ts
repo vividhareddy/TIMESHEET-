@@ -25,6 +25,7 @@ export interface MockDatabase {
   allocations: Allocation[];
   calendars: WorkCalendar[];
   timesheets: Timesheet[];
+  reviewNotificationReads?: Record<string, boolean>;
   leaves: LeaveRequest[];
   leaveTypes: LeaveType[];
   leaveBalances: LeaveBalance[];

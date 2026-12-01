@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { Bell, ChevronDown, FlaskConical, LogOut, Menu, UserRoundCog } from 'lucide-react';
 import type { MockAccount } from '@/types/api';
 import { useSession } from '@/context/SessionContext';
 import { useToast } from '@/context/ToastContext';
 import { useCurrentUser, useReferenceData } from '@/hooks/useLookups';
 import { useNotifications } from '@/hooks/useNotifications';
+import { NotificationRow } from '@/components/common/NotificationRow';
 import { IS_MOCK_MODE, authService } from '@/services';
 import { homePath } from '@/routes/navigation';
 import { Avatar } from '@/components/common/Misc';
@@ -24,13 +25,12 @@ function useClickOutside(onOutside: () => void) {
   return ref;
 }
 
-const toneDot = { info: 'bg-brand-500', warning: 'bg-amber-500', success: 'bg-emerald-500', danger: 'bg-rose-500' };
 
 export function Topbar({ onMenu }: { onMenu: () => void }) {
   const { logout, mockLogin } = useSession();
   const user = useCurrentUser();
   const ref = useReferenceData();
-  const { items } = useNotifications();
+  const { items, attention, unreadCount, refreshReviews, setReviewRead } = useNotifications();
   const toast = useToast();
   const navigate = useNavigate();
   const [menu, setMenu] = useState<'none' | 'notif' | 'user'>('none');
@@ -70,23 +70,20 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
       <div className="ml-auto flex items-center gap-1 sm:gap-2">
         <ThemeToggle />
         <div className="relative" ref={notifRef}>
-          <button onClick={() => setMenu(menu === 'notif' ? 'none' : 'notif')} className="relative rounded-md p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-700" aria-label="Notifications">
+          <button onClick={() => {
+            if (menu !== 'notif') void refreshReviews();
+            setMenu(menu === 'notif' ? 'none' : 'notif');
+          }} className="relative rounded-md p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-700" aria-label="Notifications">
             <Bell className="h-5 w-5" />
-            {items.length > 0 && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white" />}
+            {attention.length > 0 && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white" />}
           </button>
           {menu === 'notif' && (
             <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-slate-200 bg-white shadow-pop">
-              <div className="border-b border-slate-200 px-4 py-3 text-sm font-semibold text-slate-800">Notifications</div>
-              <div className="max-h-80 overflow-y-auto">
+              <div className="border-b border-slate-200 px-4 py-3 text-sm font-semibold text-slate-800">Notifications{unreadCount > 0 && <span className="ml-2 text-xs font-normal text-slate-500">{unreadCount} unread</span>}</div>
+              <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
                 {items.length === 0 && <p className="px-4 py-6 text-center text-sm text-slate-500">You're all caught up.</p>}
                 {items.map((n) => (
-                  <Link key={n.id} to={n.to} onClick={close} className="flex gap-3 border-b border-slate-100 px-4 py-3 last:border-0 hover:bg-slate-50">
-                    <span className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', toneDot[n.tone])} />
-                    <span className="min-w-0">
-                      <span className="block text-sm font-medium text-slate-800">{n.title}</span>
-                      <span className="mt-0.5 line-clamp-2 block text-xs text-slate-500">{n.description}</span>
-                    </span>
-                  </Link>
+                  <NotificationRow key={n.id} item={n} onOpen={close} setRead={setReviewRead} className="px-4 py-3 hover:bg-slate-50" />
                 ))}
               </div>
             </div>

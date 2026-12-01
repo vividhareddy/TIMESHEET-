@@ -19,6 +19,8 @@ import {
   CalendarCheck,
   CalendarRange,
   CalendarSearch,
+  CircleCheck,
+  CircleX,
   CheckSquare,
   ClipboardList,
   Clock,
@@ -37,7 +39,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import type { LeaveDuration, Role, TimesheetStatus } from '@/types';
+import type { LeaveDuration, Role, TimesheetReviewNotification, TimesheetStatus } from '@/types';
 import type { CatalogCourse, TeamAvailability, WorkProgressEmployeeRow, WorkProgressQuery } from '@/types/api';
 import { IS_MOCK_MODE, leaveService, lmsService, workProgressService } from '@/services';
 import { useAppData } from '@/context/AppDataContext';
@@ -45,7 +47,7 @@ import { useCurrentUser, useLookups, useManagedProjects } from '@/hooks/useLooku
 import { useNotifications } from '@/hooks/useNotifications';
 import { useTeam } from '@/hooks/useTeam';
 import { useLmsLauncher, type LmsPage } from '@/hooks/useLmsLauncher';
-import { currentWeekStart, formatDate, formatWeekRange, todayISO } from '@/utils/date';
+import { currentWeekStart, formatDate, formatDateTime, formatWeekRange, todayISO } from '@/utils/date';
 import { deriveTimesheetStatus, entryTotal, findHoliday, isWorkingDay, timesheetTotal } from '@/utils/timesheet';
 import { cn } from '@/utils/format';
 import { PROJECT_COLOR_PALETTE } from '@/constants/ui';
@@ -89,6 +91,7 @@ type LeaveStep =
 type Action =
   | { kind: 'node'; node: NodeId }
   | { kind: 'nav'; to: string }
+  | { kind: 'review-notification'; review: TimesheetReviewNotification; to: string }
   | { kind: 'lms'; page?: LmsPage }
   | { kind: 'leave'; step: LeaveStep }
   /** Course answers: the overview, or one category's courses. */
@@ -139,6 +142,7 @@ const ACCENTS: Record<Accent, string> = {
 type Card =
   | { kind: 'week'; title: string; hours: number; target: number; status: string; projects: { name: string; color: string; hours: number }[] }
   | { kind: 'summary'; title: string; rows: { label: string; value: string }[]; footer?: string }
+  | { kind: 'review'; review: TimesheetReviewNotification }
   | { kind: 'list'; title: string; rows: ListRow[] };
 
 type Tone = 'green' | 'amber' | 'red' | 'blue' | 'slate';
@@ -242,7 +246,7 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
   const user = useCurrentUser();
   const { timesheets, leaves, leaveTypes, calendars, employees, applyLeave, allocations, projects } = useAppData();
   const { employeeName, project } = useLookups();
-  const { counts, items } = useNotifications();
+  const { counts, items, attention, refreshReviews, setReviewRead } = useNotifications();
   const lms = useLmsLauncher();
   const myTeam = useTeam();
   const myManagedProjects = useManagedProjects();
@@ -271,7 +275,7 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
   const epoch = useRef(0);
 
   const firstName = user.name.split(' ')[0] || user.name;
-  const attentionCount = items.length;
+  const attentionCount = attention.length;
 
   /** Builds a step of the conversation from the latest data. */
   const build = (node: NodeId): Reply => {
@@ -410,10 +414,17 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
   }
 
   function attentionStep(): Reply {
-    if (items.length === 0) return { text: "You're all caught up. Nothing is waiting on you right now. 🎉", options: [BACK] };
+    if (attention.length === 0) return { text: "You're all caught up. Nothing is waiting on you right now. 🎉", options: [BACK] };
+    const reminders = attention.filter((item) => !item.review).slice(0, 5);
+    const reviews = attention.filter((item) => item.review).slice(0, 5);
     return {
-      text: `Here ${items.length === 1 ? 'is 1 thing' : `are ${items.length} things`} that need${items.length === 1 ? 's' : ''} your attention:`,
-      options: [...items.slice(0, 5).map((i) => ({ id: `att-${i.id}`, label: i.title, icon: Bell, action: { kind: 'nav', to: i.to } }) satisfies Option), BACK],
+      text: `Here ${attentionCount === 1 ? 'is 1 thing' : `are ${attentionCount} things`} that need${attentionCount === 1 ? 's' : ''} your attention:`,
+      options: [...[...reminders, ...reviews].map((i): Option => ({
+        id: `att-${i.id}`, label: i.title, icon: Bell,
+        action: i.review
+          ? { kind: 'review-notification', review: i.review, to: i.to }
+          : { kind: 'nav', to: i.to },
+      })), BACK],
     };
   }
 
@@ -477,12 +488,22 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
   }, []);
 
   const botSays = useCallback(
-    (node: NodeId) =>
-      later(() => {
+    (node: NodeId) => {
+      const respond = () => later(() => {
         const reply = buildRef.current(node);
         push('bot', reply.text, reply.options, { card: reply.card, tone: reply.tone });
-      }),
-    [later, push],
+      });
+      if (node === 'attention') {
+        const conversation = epoch.current;
+        setTyping(true);
+        void refreshReviews().then(() => {
+          if (epoch.current === conversation) respond();
+        });
+      } else {
+        respond();
+      }
+    },
+    [later, push, refreshReviews],
   );
 
   /** Shows the typing dots while `load` runs (at least TYPING_MS), then posts its reply. */
@@ -1062,6 +1083,18 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
 
   useEffect(() => () => timers.current.forEach((id) => window.clearTimeout(id)), []);
 
+  useEffect(() => {
+    if (open) void refreshReviews();
+    if (!embedded) return;
+    const onReopen = (event: MessageEvent) => {
+      if (event.source === window.parent && event.origin === window.location.origin && event.data?.type === 'timetrack-assistant:open') {
+        void refreshReviews();
+      }
+    };
+    window.addEventListener('message', onReopen);
+    return () => window.removeEventListener('message', onReopen);
+  }, [open, embedded, refreshReviews]);
+
   // Pop up once, right after sign-in.
   useEffect(() => {
     if (!embedded && takeSignInGreeting()) {
@@ -1151,6 +1184,14 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
       return;
     }
     push('user', option.label);
+    if (action.kind === 'review-notification') {
+      void setReviewRead(action.review.id, true);
+      later(() => push('bot', '', [
+        ...(action.to ? [{ id: 'review-sheet', label: 'Open timesheet', icon: Clock, action: { kind: 'nav', to: action.to } } satisfies Option] : []),
+        BACK,
+      ], { card: { kind: 'review', review: action.review } }));
+      return;
+    }
     if (action.kind === 'leave') {
       leaveAction(action.step);
       return;
@@ -1249,12 +1290,17 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
 
   const renderOptions = (m: Message) => {
     if (m !== lastBot || !m.options?.length || typing) return null;
+    const options = m.options.map((option) => option.id === 'go-att' ? {
+      ...option,
+      count: attentionCount || undefined,
+      hint: attentionCount ? 'Pending items and reminders' : "You're all caught up",
+    } : option);
 
     // Full-screen welcome: the main choices are large cards.
-    if (focus && m.options.some((o) => o.hint)) {
+    if (focus && options.some((o) => o.hint)) {
       return (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {m.options.map((o, i) => (
+          {options.map((o, i) => (
             <button
               key={o.id}
               type="button"
@@ -1286,9 +1332,9 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
       );
     }
 
-    const courseOpts = m.options.filter((o) => o.course);
-    const dates = m.options.filter((o) => o.date);
-    const rest = m.options.filter((o) => !o.date && !o.course);
+    const courseOpts = options.filter((o) => o.course);
+    const dates = options.filter((o) => o.date);
+    const rest = options.filter((o) => !o.date && !o.course);
     return (
       <>
         {courseOpts.length > 0 && (
@@ -1463,7 +1509,7 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
               {botAvatar}
               <div className="min-w-0 flex-1">
                 <div className={cn('relative w-fit max-w-full', m.tone === 'success' && 'pop-bounce')}>
-                  <p
+                  {m.card?.kind === 'review' ? <ReviewCard review={m.card.review} /> : <p
                     className={cn(
                       'whitespace-pre-line rounded-2xl rounded-tl-md shadow-sm ring-1',
                       m.tone === 'success' ? 'bg-emerald-50 text-emerald-900 ring-emerald-200' : 'bg-white text-slate-700 ring-slate-200/80',
@@ -1472,14 +1518,14 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
                   >
                     {m.tone === 'success' && <DrawnCheck />}
                     {m.tone === 'success' ? m.text.replace(/^✅\s*/, '') : m.text}
-                  </p>
+                  </p>}
                   {m.tone === 'success' && <Celebration />}
                 </div>
                 {m.card?.kind === 'week' && <WeekCard card={m.card} />}
                 {m.card?.kind === 'summary' && <SummaryCard card={m.card} />}
                 {m.card?.kind === 'list' && <ListCard card={m.card} />}
                 {renderOptions(m)}
-                <span className="mt-1 block text-[10px] text-slate-400">{timeLabel(m.at)}</span>
+                {m.card?.kind !== 'review' && <span className="mt-1 block text-[10px] text-slate-400">{timeLabel(m.at)}</span>}
               </div>
             </div>
           ),
@@ -1692,6 +1738,28 @@ function WeekCard({ card }: { card: Extract<Card, { kind: 'week' }> }) {
         </ul>
       )}
     </div>
+  );
+}
+
+function ReviewCard({ review }: { review: TimesheetReviewNotification }) {
+  const approved = review.status === 'approved';
+  const Icon = approved ? CircleCheck : CircleX;
+  return (
+    <article className="max-w-sm rounded-2xl rounded-tl-md bg-white px-3.5 py-3 text-sm shadow-sm ring-1 ring-slate-200/80">
+      <h3 className="flex items-center gap-2 font-bold text-slate-900">
+        <Icon className={cn('h-4 w-4 shrink-0', approved ? 'text-emerald-600' : 'text-rose-600')} aria-hidden />
+        {approved ? 'Timesheet approved' : 'Timesheet rejected'}
+      </h3>
+      <p className="mt-2 break-words font-semibold text-slate-800">{review.projectName}</p>
+      <p className="mt-0.5 text-xs text-slate-600">{formatWeekRange(review.weekStart)}</p>
+      {review.comment?.trim() && (
+        <div className="mt-2 rounded-lg bg-slate-50 px-2.5 py-2 text-xs text-slate-700">
+          <p className="font-medium text-slate-600">Reviewer comment</p>
+          <p className="mt-0.5 whitespace-pre-wrap break-words">{review.comment}</p>
+        </div>
+      )}
+      <time dateTime={review.at} className="mt-2 block text-[11px] text-slate-500">{formatDateTime(review.at)}</time>
+    </article>
   );
 }
 

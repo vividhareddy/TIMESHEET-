@@ -15,6 +15,7 @@ import { leaveRouter } from './routes/leave.js';
 import { leaveTypesRouter, leaveBalancesRouter } from './routes/leaveManagement.js';
 import { overtimeRouter } from './routes/overtime.js';
 import { reportsRouter } from './routes/reports.js';
+import { notificationsRouter } from './routes/notifications.js';
 import { employeesRouter } from './routes/employees.js';
 import { organisationRouter } from './routes/organisation.js';
 import { calendarsRouter } from './routes/calendars.js';
@@ -64,6 +65,7 @@ app.use('/api/leave-types', leaveTypesRouter);
 app.use('/api/leave-balances', leaveBalancesRouter);
 app.use('/api/overtime-requests', overtimeRouter);
 app.use('/api/reports', reportsRouter);
+app.use('/api/notifications', notificationsRouter);
 app.use('/api/lms', lmsRouter);
 app.use('/api/work-progress', workProgressRouter);
 

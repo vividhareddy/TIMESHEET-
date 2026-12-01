@@ -3,6 +3,7 @@ import { ArrowRight, Bell, Briefcase, CalendarCheck, CalendarClock, Clock, Hourg
 import { useAppData } from '@/context/AppDataContext';
 import { useCurrentUser, useLookups } from '@/hooks/useLookups';
 import { useNotifications } from '@/hooks/useNotifications';
+import { NotificationRow } from '@/components/common/NotificationRow';
 import { currentWeekStart, formatDate, formatWeekRange, todayISO, weeksBack } from '@/utils/date';
 import { cn, formatHours, percent } from '@/utils/format';
 import { allocationsForWeek, entryTotal, timesheetTotal } from '@/utils/timesheet';
@@ -21,7 +22,7 @@ export function AssociateDashboard() {
   const { timesheets, allocations, leaves } = useAppData();
   const summary = useApiQuery(() => reportService.associateDashboard(), [timesheets, allocations, leaves]);
   const { calendarOf, project, employeeName } = useLookups();
-  const { items } = useNotifications();
+  const { items, setReviewRead } = useNotifications();
   const W = currentWeekStart();
   const cal = calendarOf(user);
 
@@ -113,13 +114,7 @@ export function AssociateDashboard() {
           <ul className="divide-y divide-slate-100">
             {items.map((n) => (
               <li key={n.id}>
-                <Link to={n.to} className="flex gap-3 px-5 py-3 hover:bg-slate-50">
-                  <span className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', { info: 'bg-brand-500', warning: 'bg-amber-500', success: 'bg-emerald-500', danger: 'bg-rose-500' }[n.tone])} />
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium text-slate-800">{n.title}</span>
-                    <span className="line-clamp-2 text-xs text-slate-500">{n.description}</span>
-                  </span>
-                </Link>
+                <NotificationRow item={n} setRead={setReviewRead} className="px-5 py-3 hover:bg-slate-50" />
               </li>
             ))}
             {items.length === 0 && <li className="px-5 py-6 text-sm text-slate-500">You're all caught up.</li>}
