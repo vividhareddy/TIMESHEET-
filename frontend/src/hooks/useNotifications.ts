@@ -18,7 +18,7 @@ export function useNotifications() {
   const user = useCurrentUser();
   const role = user.systemRole;
   const { timesheets, overtime, leaves, projects, employees } = useAppData();
-  const { employeeName, projectName } = useLookups();
+  const { projectName } = useLookups();
   const { reviews, refreshReviews, setReviewRead } = useReviewNotifications();
 
   const { items: reminders, counts } = useMemo(() => {
@@ -62,12 +62,9 @@ export function useNotifications() {
       if (deriveTimesheetStatus(current) === 'draft' || !current) {
         items.push({ id: 'n-cur', title: 'This week\'s timesheet is not submitted', description: `Week of ${formatWeekRange(currentWeekStart())}.`, to: '/associate/timesheet', tone: 'warning' });
       }
-      for (const l of leaves.filter((x) => x.employeeId === user.id && x.status !== 'pending' && x.reviewerId).slice(-2)) {
-        items.push({ id: `n-lv-${l.id}`, title: `Leave on ${l.date} ${l.status}`, description: l.reviewerComment ?? `Reviewed by ${employeeName(l.reviewerId)}.`, to: '/associate/leave', tone: l.status === 'approved' ? 'success' : 'danger' });
-      }
     }
     return { counts, items };
-  }, [role, user.id, timesheets, overtime, leaves, projects, employees, employeeName, projectName]);
+  }, [role, user.id, timesheets, overtime, leaves, projects, employees, projectName]);
 
   const reviewItems = useMemo<Notification[]>(() => reviews.map((review) => ({
     id: `review-${review.id}`,

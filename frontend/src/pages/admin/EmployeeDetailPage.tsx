@@ -90,77 +90,90 @@ export function EmployeeDetailPage() {
           </CardBody>
         </Card>
 
-        <Card className="xl:col-span-2">
-          <CardHeader
-            title="Project allocations"
-            description={`${formatHours(total)} of ${formatHours(emp.weeklyCapacity)} allocated this week (${percent(total, emp.weeklyCapacity)}%)`}
-            actions={
-              <>
-                <StatusBadge status={health} />
-                {emp.status === 'active' && <Button size="sm" icon={Plus} onClick={() => setAlloc(null)}>Allocate</Button>}
-              </>
-            }
-          />
-          <CardBody>
-            <StackedBar total={emp.weeklyCapacity} segments={current.map((a) => ({ value: a.weeklyHours, color: project(a.projectId)?.color ?? '#94a3b8', label: project(a.projectId)?.name ?? '' }))} className="h-3" />
-            <ul className="mt-4 divide-y divide-slate-100">
-              {myAllocs.map((a) => {
-                const p = project(a.projectId);
-                const isActive = current.includes(a);
-                return (
-                  <li key={a.id} className="flex flex-wrap items-center gap-3 py-3">
-                    <span className="flex min-w-[140px] items-center gap-2 font-medium text-slate-800"><ProjectDot color={p?.color ?? '#94a3b8'} />{p?.name}</span>
-                    <span className="text-sm text-slate-500">{a.projectRole}</span>
-                    <span className="text-xs text-slate-500">{formatDate(a.startDate)} → {formatDate(a.endDate)}</span>
-                    <span className="ml-auto flex items-center gap-3">
-                      {!isActive && <Badge>Inactive period</Badge>}
-                      <span className="w-28 text-right text-sm tabular-nums">
-                        <span className="font-semibold">{formatHours(a.weeklyHours)}</span> <span className="text-slate-400">({percent(a.weeklyHours, emp.weeklyCapacity)}%)</span>
-                      </span>
-                      <IconButton icon={Pencil} label="Edit allocation" onClick={() => setAlloc(a)} />
-                    </span>
-                  </li>
-                );
-              })}
-              {myAllocs.length === 0 && <li className="py-4 text-sm text-slate-500">No allocations yet.</li>}
-            </ul>
-          </CardBody>
-        </Card>
-
-        <Card className="xl:col-span-3">
-          <CardHeader title="Recent timesheets" description="Click a week to view details and approval history." />
-          <div className="relative overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-5 py-2.5 text-left font-semibold">Week</th>
-                  <th className="px-5 py-2.5 text-right font-semibold">Hours</th>
-                  <th className="px-5 py-2.5 text-left font-semibold">Approval progress</th>
-                  <th className="px-5 py-2.5 text-left font-semibold">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {recent.map((t) => {
-                  const approved = t.entries.filter((e) => e.status === 'approved').length;
+        {emp.systemRole === 'associate' ? (
+          <Card className="xl:col-span-2">
+            <CardHeader
+              title="Project allocations"
+              description={`${formatHours(total)} of ${formatHours(emp.weeklyCapacity)} allocated this week (${percent(total, emp.weeklyCapacity)}%)`}
+              actions={
+                <>
+                  <StatusBadge status={health} />
+                  {emp.status === 'active' && <Button size="sm" icon={Plus} onClick={() => setAlloc(null)}>Allocate</Button>}
+                </>
+              }
+            />
+            <CardBody>
+              <StackedBar total={emp.weeklyCapacity} segments={current.map((a) => ({ value: a.weeklyHours, color: project(a.projectId)?.color ?? '#94a3b8', label: project(a.projectId)?.name ?? '' }))} className="h-3" />
+              <ul className="mt-4 divide-y divide-slate-100">
+                {myAllocs.map((a) => {
+                  const p = project(a.projectId);
+                  const isActive = current.includes(a);
                   return (
-                    <tr key={t.id} className="cursor-pointer hover:bg-slate-50" onClick={() => setViewing(t)}>
-                      <td className="px-5 py-3 font-medium text-slate-800">{formatWeekRange(t.weekStart)}</td>
-                      <td className="px-5 py-3 text-right tabular-nums">{formatHours(timesheetTotal(t))}</td>
-                      <td className="px-5 py-3">
-                        <div className="flex items-center gap-2">
-                          <ProgressBar value={approved} max={t.entries.length} tone="green" className="w-28" />
-                          <span className="text-xs text-slate-500">{approved}/{t.entries.length}</span>
-                        </div>
-                      </td>
-                      <td className="px-5 py-3"><StatusBadge status={deriveTimesheetStatus(t)} /></td>
-                    </tr>
+                    <li key={a.id} className="flex flex-wrap items-center gap-3 py-3">
+                      <span className="flex min-w-[140px] items-center gap-2 font-medium text-slate-800"><ProjectDot color={p?.color ?? '#94a3b8'} />{p?.name}</span>
+                      <span className="text-sm text-slate-500">{a.projectRole}</span>
+                      <span className="text-xs text-slate-500">{formatDate(a.startDate)} → {formatDate(a.endDate)}</span>
+                      <span className="ml-auto flex items-center gap-3">
+                        {!isActive && <Badge>Inactive period</Badge>}
+                        <span className="w-28 text-right text-sm tabular-nums">
+                          <span className="font-semibold">{formatHours(a.weeklyHours)}</span> <span className="text-slate-400">({percent(a.weeklyHours, emp.weeklyCapacity)}%)</span>
+                        </span>
+                        <IconButton icon={Pencil} label="Edit allocation" onClick={() => setAlloc(a)} />
+                      </span>
+                    </li>
                   );
                 })}
-              </tbody>
-            </table>
-            {recent.length === 0 && <EmptyState title="No timesheets yet" />}
-          </div>
-        </Card>
+                {myAllocs.length === 0 && <li className="py-4 text-sm text-slate-500">No allocations yet.</li>}
+              </ul>
+            </CardBody>
+          </Card>
+        ) : (
+          <Card className="xl:col-span-2">
+            <CardHeader title="Project allocations" />
+            <CardBody>
+              <p className="text-sm text-slate-500">
+                {ref.label(ref.roles, emp.systemRole)}s manage or monitor projects rather than being assigned as a resource, so they have no project allocations.
+              </p>
+            </CardBody>
+          </Card>
+        )}
+
+        {emp.systemRole === 'associate' && (
+          <Card className="xl:col-span-3">
+            <CardHeader title="Recent timesheets" description="Click a week to view details and approval history." />
+            <div className="relative overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-5 py-2.5 text-left font-semibold">Week</th>
+                    <th className="px-5 py-2.5 text-right font-semibold">Hours</th>
+                    <th className="px-5 py-2.5 text-left font-semibold">Approval progress</th>
+                    <th className="px-5 py-2.5 text-left font-semibold">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {recent.map((t) => {
+                    const approved = t.entries.filter((e) => e.status === 'approved').length;
+                    return (
+                      <tr key={t.id} className="cursor-pointer hover:bg-slate-50" onClick={() => setViewing(t)}>
+                        <td className="px-5 py-3 font-medium text-slate-800">{formatWeekRange(t.weekStart)}</td>
+                        <td className="px-5 py-3 text-right tabular-nums">{formatHours(timesheetTotal(t))}</td>
+                        <td className="px-5 py-3">
+                          <div className="flex items-center gap-2">
+                            <ProgressBar value={approved} max={t.entries.length} tone="green" className="w-28" />
+                            <span className="text-xs text-slate-500">{approved}/{t.entries.length}</span>
+                          </div>
+                        </td>
+                        <td className="px-5 py-3"><StatusBadge status={deriveTimesheetStatus(t)} /></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {recent.length === 0 && <EmptyState title="No timesheets yet" />}
+            </div>
+          </Card>
+        )}
 
         <Card className="xl:col-span-3">
           <CardHeader title="Leave balances" actions={<Button size="sm" icon={Scale} onClick={() => setAdjusting(true)}>Adjust balance</Button>} />

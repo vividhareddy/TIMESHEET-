@@ -361,7 +361,6 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
           returned
             ? { id: 'ts-fix', label: 'Fix returned hours', icon: RotateCcw, count: counts.returned, action: { kind: 'nav', to: returned.to } }
             : { id: 'ts-subs', label: 'Track my submissions', icon: FileClock, action: { kind: 'nav', to: '/associate/submissions' } },
-          { id: 'ts-leave', label: 'Request leave', icon: Plane, action: { kind: 'nav', to: '/associate/leave' } },
           { id: 'ts-ot', label: 'Request overtime', icon: Timer, action: { kind: 'nav', to: '/associate/overtime' } },
           { id: 'ts-go', label: 'Go to my timesheet', icon: Clock, action: { kind: 'nav', to: '/associate/timesheet' } },
           BACK,
@@ -432,8 +431,8 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
     const planIt: Option = { id: 'lv-plan', label: 'Suggest clash-free dates', icon: CalendarSearch, action: { kind: 'node', node: 'plan' } };
     if (role === 'associate')
       return {
-        text: 'I can suggest days when none of your teammates are off and send the leave request for you. Or you can use the Leave Requests page.',
-        options: [planIt, { id: 'lv', label: 'Leave Requests page', icon: Plane, action: { kind: 'nav', to: '/associate/leave' } }, BACK],
+        text: 'I can suggest days when none of your teammates are off and send the leave request for you.',
+        options: [planIt, BACK],
       };
     if (role === 'manager')
       return { text: "I can plan your own leave around your team's, or you can see their requests on the team calendar.", options: [planIt, { id: 'lv', label: 'Team calendar', icon: CalendarRange, count: counts.leave || undefined, action: { kind: 'nav', to: '/manager/calendar' } }, BACK] };
@@ -626,7 +625,7 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
     const mine = leaves.filter((l) => l.employeeId === user.id).sort((a, b) => b.date.localeCompare(a.date));
     const pending = mine.filter((l) => l.status === 'pending').length;
     const upcoming = mine.filter((l) => l.date >= todayISO() && l.status !== 'rejected').length;
-    const options: Option[] = [planOption, ...(role === 'associate' ? [{ id: 'lv-page', label: 'Leave Requests page', icon: Plane, action: { kind: 'nav', to: '/associate/leave' } } satisfies Option] : []), BACK];
+    const options: Option[] = [planOption, BACK];
     if (!mine.length) return { text: "You haven't requested any leave yet. Want me to find clash-free dates?", options };
     return {
       text: `You have ${upcoming} upcoming leave day${upcoming === 1 ? '' : 's'}${pending ? `, ${pending} still waiting for approval` : ''}. Your latest requests:`,
@@ -973,12 +972,11 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
           ...sent.map((d) => `• ${dayLabel(d, today)}, ${durationLabel(duration).toLowerCase()}`),
         );
       lines.push(...failed);
-      if (sent.length) lines.push("You'll see the status on your Leave Requests page.");
+      if (sent.length) lines.push("Ask me anytime for your leave status.");
       return {
         tone: sent.length && !failed.length ? 'success' : undefined,
         text: lines.join('\n'),
         options: [
-          ...(role === 'associate' ? [{ id: 'lv-view', label: 'View my leave requests', icon: Plane, action: { kind: 'nav', to: '/associate/leave' } } satisfies Option] : []),
           { id: 'lv-more', label: 'Plan more leave', icon: CalendarSearch, action: { kind: 'node', node: 'plan' } },
           BACK,
         ],

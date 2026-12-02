@@ -71,9 +71,12 @@ async function validateAllocation(session: ClientSession, user: AuthUser, body: 
   assertCanManageProject(user, project);
 
   const emp = isUuid(input.employeeId)
-    ? await lockDoc<Pick<EmployeeLean, '_id' | 'status' | 'weeklyCapacity' | 'calendarId'>>(EmployeeModel, { organisationId: org, _id: input.employeeId }, session)
+    ? await lockDoc<Pick<EmployeeLean, '_id' | 'status' | 'weeklyCapacity' | 'calendarId' | 'systemRole'>>(EmployeeModel, { organisationId: org, _id: input.employeeId }, session)
     : null;
   if (!emp || emp.status !== 'active') errors.employeeId = 'Select an active employee.';
+  // Only associates perform project work — administrators and managers manage/monitor projects but
+  // are never themselves assigned as a resource.
+  else if (emp.systemRole !== 'associate') errors.employeeId = 'Only associates can be allocated to a project.';
 
   if (!project) errors.projectId = 'Select a project.';
   else if (project.status !== 'active' && !id) errors.projectId = 'Allocations can only be added to active projects.';
@@ -130,8 +133,14 @@ allocationsRouter.use(requireAuth);
 /** GET /api/allocations?employeeId=&projectId= */
 allocationsRouter.get('/', async (req, res) => {
   const user = currentUser(res);
-  const docs = await AllocationModel.find({ organisationId: user.organisationId }).sort({ startDate: 1, _id: 1 }).lean<AllocationLean[]>();
-  let list = docs.map(toAllocation);
+  const [docs, associateIds] = await Promise.all([
+    AllocationModel.find({ organisationId: user.organisationId }).sort({ startDate: 1, _id: 1 }).lean<AllocationLean[]>(),
+    EmployeeModel.find({ organisationId: user.organisationId, systemRole: 'associate' }).select('_id').lean<Array<{ _id: string }>>(),
+  ]);
+  const associates = new Set(associateIds.map((e) => e._id));
+  // Only associates perform project work — admins/managers are never assigned, so any pre-existing
+  // record for one (e.g. created before this rule) is excluded rather than surfaced anywhere.
+  let list = docs.filter((d) => associates.has(d.employeeId)).map(toAllocation);
   if (user.systemRole === 'manager') {
     // Own projects + every allocation of team members (needed to show their full capacity).
     const [projects, team] = await Promise.all([managedProjectIds(user), teamEmployeeIds(user)]);

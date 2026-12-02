@@ -125,8 +125,13 @@ export function AllocationBoard({ projectIds }: Props) {
   });
 
   const listRows = useMemo(
-    () => allocations.filter((a) => scope.has(a.projectId) && (projectFilter === 'all' || a.projectId === projectFilter)),
-    [allocations, scope, projectFilter],
+    // Only associates perform project work — a pre-existing record for an admin or manager (e.g. from
+    // before this rule) is excluded here too, not just from the capacity view.
+    () =>
+      allocations.filter(
+        (a) => scope.has(a.projectId) && (projectFilter === 'all' || a.projectId === projectFilter) && employees.find((e) => e.id === a.employeeId)?.systemRole === 'associate',
+      ),
+    [allocations, employees, scope, projectFilter],
   );
   const listTable = useTableState(listRows, {
     searchText: (a) => `${employeeName(a.employeeId)} ${project(a.projectId)?.name} ${a.projectRole}`,

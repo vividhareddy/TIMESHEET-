@@ -108,6 +108,9 @@ function validateAllocation(user: Employee, body: AllocationInput, id?: string):
   const emp = db().employees.find((e) => e.id === body.employeeId);
   const project = db().projects.find((p) => p.id === body.projectId);
   if (!emp || emp.status !== 'active') errors.employeeId = 'Select an active employee.';
+  // Only associates perform project work — administrators and managers manage/monitor projects but
+  // are never themselves assigned as a resource.
+  else if (emp.systemRole !== 'associate') errors.employeeId = 'Only associates can be allocated to a project.';
   if (!project) errors.projectId = 'Select a project.';
   else if (project.status !== 'active' && !id) errors.projectId = 'Allocations can only be added to active projects.';
   if (!(body.weeklyHours > 0 && body.weeklyHours <= 60)) errors.weeklyHours = 'Enter between 0.5 and 60 hours.';
@@ -304,7 +307,9 @@ export const coreRoutes = [
   // --------------------------------------------------------- allocations
   route('GET', '/allocations', (req) => {
     const user = req.user!;
-    let list = db().allocations;
+    // Only associates perform project work — exclude any pre-existing record for an admin or manager.
+    const associateIds = new Set(db().employees.filter((e) => e.systemRole === 'associate').map((e) => e.id));
+    let list = db().allocations.filter((a) => associateIds.has(a.employeeId));
     if (user.systemRole === 'manager') {
       // Own projects + every allocation of team members (needed to show their full capacity).
       const projects = managedProjectIds(user);

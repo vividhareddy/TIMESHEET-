@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
-import { AlertCircle, ArrowRight, BarChart3, CheckCircle2, Clock3, Database, Eye, EyeOff, FlaskConical, Info, KeyRound, RotateCcw } from 'lucide-react';
+import { AlertCircle, ArrowRight, BarChart3, CheckCircle2, Database, Eye, EyeOff, FlaskConical, Info, KeyRound, RotateCcw } from 'lucide-react';
 import type { Role } from '@/types';
 import { useSession } from '@/context/SessionContext';
 import { useToast } from '@/context/ToastContext';
@@ -10,6 +10,7 @@ import { cn } from '@/utils/format';
 import { ThemeToggle } from '@/components/common/ThemeToggle';
 import { Field, Input } from '@/components/forms/FormControls';
 import { Alert, Avatar } from '@/components/common/Misc';
+import { WaverlyLogo } from '@/components/common/Logo';
 import { ErrorState, Spinner } from '@/components/common/StatusScreen';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 
@@ -75,9 +76,7 @@ function BrandPanel() {
       <span className="pointer-events-none absolute -left-32 -top-40 h-[420px] w-[420px] rounded-full bg-brand-600/10 blur-3xl" aria-hidden />
 
       <div className="relative flex items-center gap-3">
-        <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-brand-600 text-white shadow-pop">
-          <Clock3 className="h-6 w-6" />
-        </span>
+        <WaverlyLogo className="h-11" imgClassName="h-6 sm:h-7" />
         <div className="leading-tight">
           <p className="text-lg font-semibold text-white">TimeTrack Pro</p>
           <p className="text-xs text-sidebar-muted">Project timesheets &amp; resource management</p>
@@ -262,7 +261,7 @@ const KEKA_SIGNIN_ERRORS: Record<string, string> = {
   'keka-not-configured': 'Sign-in with Keka is not set up yet. Ask your administrator, or sign in with your email and password.',
   'keka-cancelled': 'Keka sign-in was cancelled. Try again when you are ready.',
   'keka-expired': 'Your Keka sign-in took too long or was interrupted. Please try again.',
-  'keka-other-company': 'This Keka account belongs to a different company. Sign in with your ShimentoX Keka account.',
+  'keka-other-company': 'This Keka account belongs to a different company. Sign in with your organisation\'s Keka account.',
   'keka-not-employee': 'Your Keka account was found, but there is no matching employee account here. Contact your administrator.',
   'keka-inactive': 'Your account is not active. Contact HR or your administrator.',
   'keka-unreachable': 'Keka could not be reached right now. Please try again in a few minutes.',
@@ -385,7 +384,7 @@ function LoginForm() {
             setEmail(e.target.value);
             if (fieldErrors.email) setFieldErrors((f) => ({ ...f, email: undefined }));
           }}
-          placeholder="you@shimento.com"
+          placeholder="you@company.com"
         />
       </LoginField>
 

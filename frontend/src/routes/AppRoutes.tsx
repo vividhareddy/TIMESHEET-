@@ -27,7 +27,6 @@ import { AssociateDashboard } from '@/pages/associate/AssociateDashboard';
 import { MyProjectsPage } from '@/pages/associate/MyProjectsPage';
 import { MyTimesheetPage } from '@/pages/associate/MyTimesheetPage';
 import { MyCalendarPage } from '@/pages/associate/MyCalendarPage';
-import { LeaveRequestsPage } from '@/pages/associate/LeaveRequestsPage';
 import { MyOvertimePage } from '@/pages/associate/MyOvertimePage';
 import { MySubmissionsPage } from '@/pages/associate/MySubmissionsPage';
 
@@ -155,7 +154,6 @@ export function AppRoutes() {
         <Route path="projects" element={<MyProjectsPage />} />
         <Route path="timesheet" element={<MyTimesheetPage />} />
         <Route path="calendar" element={<MyCalendarPage />} />
-        <Route path="leave" element={<LeaveRequestsPage />} />
         <Route path="overtime" element={<MyOvertimePage />} />
         <Route path="submissions" element={<MySubmissionsPage />} />
         <Route path="*" element={<NotFoundPage />} />

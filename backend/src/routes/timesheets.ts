@@ -407,11 +407,13 @@ timesheetsRouter.get('/', async (req, res) => {
   res.json(list);
 });
 
-timesheetsRouter.put('/me/draft', async (req, res) => {
+// Only associates have a personal timesheet — admins and managers manage/monitor projects and review
+// others' hours, but are never themselves assigned project work to log.
+timesheetsRouter.put('/me/draft', requireRole('associate'), async (req, res) => {
   res.json(await saveOwnTimesheet(currentUser(res), req.body, false));
 });
 
-timesheetsRouter.post('/me/submit', async (req, res) => {
+timesheetsRouter.post('/me/submit', requireRole('associate'), async (req, res) => {
   res.json(await saveOwnTimesheet(currentUser(res), req.body, true));
 });
 

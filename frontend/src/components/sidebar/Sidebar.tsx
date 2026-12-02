@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { Clock3, ExternalLink, GraduationCap, X } from 'lucide-react';
+import { ExternalLink, GraduationCap, X } from 'lucide-react';
 import type { Role } from '@/types';
 import { NAVIGATION } from '@/routes/navigation';
 import { useReferenceData } from '@/hooks/useLookups';
@@ -7,6 +7,7 @@ import { IS_MOCK_MODE } from '@/services';
 import { useLmsLauncher } from '@/hooks/useLmsLauncher';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useAppData } from '@/context/AppDataContext';
+import { WaverlyLogo } from '@/components/common/Logo';
 import { cn } from '@/utils/format';
 
 interface SidebarProps {
@@ -31,9 +32,7 @@ export function Sidebar({ role, open, onClose }: SidebarProps) {
       >
         <div className="flex h-16 items-center justify-between gap-2 border-b border-sidebar-border px-5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-brand-600 text-white">
-              <Clock3 className="h-[18px] w-[18px]" />
-            </span>
+            <WaverlyLogo className="h-8" imgClassName="h-4" />
             <div className="min-w-0 leading-tight">
               <p className="truncate text-sm font-semibold text-white">TimeTrack Pro</p>
               <p className="truncate text-[11px] text-sidebar-muted">{settings.organisationName}</p>

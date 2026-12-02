@@ -32,7 +32,7 @@ reportsRouter.use(requireAuth);
 reportsRouter.get('/dashboard/admin', requireRole('admin'), async (_req, res) => {
   const org = currentUser(res).organisationId;
   const today = todayISO();
-  const [activeEmployees, inactiveEmployees, activeProjects, totalProjects, currentAllocations, entryCounts] = await Promise.all([
+  const [activeEmployees, inactiveEmployees, activeProjects, totalProjects, rawAllocations, associateIds, entryCounts] = await Promise.all([
     EmployeeModel.countDocuments({ organisationId: org, status: 'active' }),
     EmployeeModel.countDocuments({ organisationId: org, status: 'inactive' }),
     Project.countDocuments({ organisationId: org, status: 'active' }),
@@ -41,8 +41,12 @@ reportsRouter.get('/dashboard/admin', requireRole('admin'), async (_req, res) =>
     AllocationModel.find({ organisationId: org, startDate: { $lte: today }, endDate: { $gte: today } })
       .select('employeeId weeklyHours')
       .lean<Array<{ employeeId: string; weeklyHours: number }>>(),
+    EmployeeModel.find({ organisationId: org, systemRole: 'associate' }).select('_id').lean<Array<{ _id: string }>>(),
     countEntriesByStatus({ organisationId: org }, { status: 'pending' }),
   ]);
+  // Only associates perform project work — exclude any pre-existing allocation record for an admin or manager.
+  const associates = new Set(associateIds.map((e) => e._id));
+  const currentAllocations = rawAllocations.filter((a) => associates.has(a.employeeId));
   res.json({
     activeEmployees,
     inactiveEmployees,
@@ -76,7 +80,7 @@ reportsRouter.get('/dashboard/manager', requireRole('manager', 'admin'), async (
 });
 
 /** GET /api/reports/dashboard/associate — the signed-in employee's current week. */
-reportsRouter.get('/dashboard/associate', async (_req, res) => {
+reportsRouter.get('/dashboard/associate', requireRole('associate'), async (_req, res) => {
   const user = currentUser(res);
   const org = user.organisationId;
   const W = currentWeekStart();
@@ -127,7 +131,7 @@ reportsRouter.get('/hours', requireRole('admin', 'manager'), async (req, res) =>
   if (projectId && (!isUuid(projectId) || !visible.has(projectId))) throw new HttpError(403, 'You do not have permission to report on this project.');
   const scope = projectId ? new Set([projectId]) : visible;
 
-  const [employees, calendars, timesheets, allocations, leaves, policy, otDocs] = await Promise.all([
+  const [employees, calendars, timesheets, allAllocations, leaves, policy, otDocs] = await Promise.all([
     loadEmployees(org),
     loadCalendars(org),
     fetchTimesheets(org, { from, to: weeks[weeks.length - 1]! }),
@@ -136,6 +140,9 @@ reportsRouter.get('/hours', requireRole('admin', 'manager'), async (req, res) =>
     readPolicy(org),
     OvertimeRequestModel.find({ organisationId: org, weekStart: { $gte: from, $lte: to } }).lean<OvertimeLean[]>(),
   ]);
+  // Only associates perform project work — exclude any pre-existing allocation record for an admin or
+  // manager (never created going forward) so it never surfaces in these reports either.
+  const allocations = allAllocations.filter((a) => employees.get(a.employeeId)?.systemRole === 'associate');
 
   const facts = timesheets
     .filter((t) => weekSet.has(t.weekStart))

@@ -10,7 +10,6 @@ import {
   FolderKanban,
   LayoutDashboard,
   Network,
-  Plane,
   Settings,
   ShieldCheck,
   Timer,
@@ -42,13 +41,13 @@ export const NAVIGATION: Record<Role, NavItem[]> = {
   ],
   // My Projects, My Calendar and Overtime are intentionally not listed here — their routes, APIs and
   // business logic are untouched (still reachable at /associate/projects etc.), only the sidebar entry
-  // point was removed per the simplified Associate nav. Leave Requests was restored to this list once
-  // leave balances/types made it a first-class feature again (see the Leave Management work).
+  // point was removed per the simplified Associate nav. Leave Requests — an associate-only page — was
+  // removed entirely (nav, route and component) at the user's request; the backend leave APIs are
+  // untouched, since managers/admins still use them (approvals, balances).
   associate: [
     { label: 'Dashboard', path: '/associate/dashboard', icon: LayoutDashboard },
     { label: 'My Timesheet', path: '/associate/timesheet', icon: Clock, badgeKey: 'returned' },
     { label: 'My Submissions', path: '/associate/submissions', icon: FileClock },
-    { label: 'Leave Requests', path: '/associate/leave', icon: Plane },
   ],
   manager: [
     { label: 'Dashboard', path: '/manager/dashboard', icon: LayoutDashboard },

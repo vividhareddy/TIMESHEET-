@@ -75,7 +75,9 @@ export function AllocationFormModal({ open, allocation, defaults, projectIds, on
   const totalWith = others.reduce((s, a) => s + a.weeklyHours, 0) + (Number(form.weeklyHours) || 0);
 
   const selectableProjects = projects.filter((p) => (projectIds ? projectIds.includes(p.id) : true) && (p.status === 'active' || p.id === form.projectId));
-  const selectableEmployees = employees.filter((e) => e.status === 'active' && e.systemRole !== 'admin');
+  // Only associates perform project work — administrators and managers manage/monitor projects
+  // but are never themselves assigned as a resource.
+  const selectableEmployees = employees.filter((e) => e.status === 'active' && e.systemRole === 'associate');
   const projectAllowed = !projectIds || projectIds.includes(form.projectId);
 
   const submit = async () => {

@@ -21,7 +21,9 @@ const overlapsWeek = (a: { startDate: string; endDate: string }, w: string) => a
 export const reportRoutes = [
   route('GET', '/reports/dashboard/admin', (): AdminDashboardSummary => {
     const d = db();
-    const active = activeAllocationsOn(d.allocations, todayISO());
+    // Only associates perform project work — exclude any pre-existing record for an admin or manager.
+    const associateIds = new Set(d.employees.filter((e) => e.systemRole === 'associate').map((e) => e.id));
+    const active = activeAllocationsOn(d.allocations, todayISO()).filter((a) => associateIds.has(a.employeeId));
     return {
       activeEmployees: d.employees.filter((e) => e.status === 'active').length,
       inactiveEmployees: d.employees.filter((e) => e.status === 'inactive').length,
@@ -63,7 +65,7 @@ export const reportRoutes = [
       currentStatus: deriveTimesheetStatus(ts),
       entriesAwaitingApproval: db().timesheets.filter((t) => t.employeeId === user.id).flatMap((t) => t.entries).filter((e) => e.status === 'pending').length,
     };
-  }),
+  }, { roles: ['associate'] }),
 
   route('GET', '/reports/hours', (req): HoursReport => {
     const user = req.user!;
@@ -80,10 +82,14 @@ export const reportRoutes = [
     if (req.query.projectId && !visibleProjects.has(req.query.projectId)) throw forbidden();
     const scope = req.query.projectId ? new Set([req.query.projectId]) : visibleProjects;
 
+    // Only associates perform project work — exclude any pre-existing record for an admin or manager.
+    const associateIds = new Set(d.employees.filter((e) => e.systemRole === 'associate').map((e) => e.id));
+    const allocations = d.allocations.filter((a) => associateIds.has(a.employeeId));
+
     const facts = d.timesheets
       .filter((t) => weekSet.has(t.weekStart))
       .flatMap((t) => t.entries.filter((e) => e.status !== 'draft' && scope.has(e.projectId)).map((e) => ({ t, e, hours: entryTotal(e) })));
-    const scopedAllocs = d.allocations.filter((a) => scope.has(a.projectId));
+    const scopedAllocs = allocations.filter((a) => scope.has(a.projectId));
 
     // Employees
     const empIds = new Set([...facts.map((f) => f.t.employeeId), ...scopedAllocs.filter((a) => weeks.some((w) => overlapsWeek(a, w))).map((a) => a.employeeId)]);
@@ -115,8 +121,8 @@ export const reportRoutes = [
           name: p.name,
           color: p.color,
           managerName: d.employees.find((e) => e.id === p.managerId)?.name ?? '—',
-          team: new Set(d.allocations.filter((a) => a.projectId === p.id && weeks.some((w) => overlapsWeek(a, w))).map((a) => a.employeeId)).size,
-          allocated: sum(weeks.map((w) => sum(d.allocations.filter((a) => a.projectId === p.id && overlapsWeek(a, w)).map((a) => a.weeklyHours)))),
+          team: new Set(allocations.filter((a) => a.projectId === p.id && weeks.some((w) => overlapsWeek(a, w))).map((a) => a.employeeId)).size,
+          allocated: sum(weeks.map((w) => sum(allocations.filter((a) => a.projectId === p.id && overlapsWeek(a, w)).map((a) => a.weeklyHours)))),
           actual: sum(mine.map((f) => f.hours)),
           approved: sum(mine.filter((f) => f.e.status === 'approved').map((f) => f.hours)),
           pending: sum(mine.filter((f) => f.e.status === 'pending').map((f) => f.hours)),

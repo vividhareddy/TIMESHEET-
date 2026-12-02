@@ -258,8 +258,9 @@ export const workflowRoutes = [
     if (!canSee(visibleEmployeeIds(req.user!), ts.employeeId)) throw forbidden();
     return ts;
   }),
-  route('PUT', '/timesheets/me/draft', (req) => saveOwnTimesheet(req.user!, req.body, false)),
-  route('POST', '/timesheets/me/submit', (req) => saveOwnTimesheet(req.user!, req.body, true)),
+  // Only associates have a personal timesheet — mirrors routes/timesheets.ts.
+  route('PUT', '/timesheets/me/draft', (req) => saveOwnTimesheet(req.user!, req.body, false), { roles: ['associate'] }),
+  route('POST', '/timesheets/me/submit', (req) => saveOwnTimesheet(req.user!, req.body, true), { roles: ['associate'] }),
   route('POST', '/timesheets/:id/reopen', (req) => {
     required(req.body, { reason: 'Reason' });
     const ts = findTimesheet(req.params.id);

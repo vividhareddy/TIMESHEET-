@@ -125,7 +125,6 @@ export const FEATURES: Feature[] = [
   { id: 'a-subs', area: 'Timesheet', roles: ['associate'], to: '/associate/submissions', title: 'My Submissions', description: 'Submitted weeks and their approval status', keywords: 'submissions submitted history approval status returned rejected approved' },
   { id: 'a-proj', area: 'Timesheet', roles: ['associate'], to: '/associate/projects', title: 'My Projects', description: 'Projects you are allocated to and your weekly hours on each', keywords: 'projects allocation allocated assigned client manager' },
   { id: 'a-cal', area: 'Timesheet', roles: ['associate'], to: '/associate/calendar', title: 'My Calendar', description: 'Your working days and holidays', keywords: 'calendar holidays holiday working days public' },
-  { id: 'a-leave', area: 'Timesheet', roles: ['associate'], to: '/associate/leave', title: 'Leave Requests', description: 'Apply for leave and track its status', keywords: 'leave leaves vacation apply time off sick absence request' },
   { id: 'a-ot', area: 'Timesheet', roles: ['associate'], to: '/associate/overtime', title: 'Overtime', description: 'Request overtime for extra hours', keywords: 'overtime ot extra hours additional' },
   // Manager
   { id: 'm-dash', area: 'Timesheet', roles: ['manager'], to: '/manager/dashboard', title: 'Dashboard', description: "Your team's hours and pending work", keywords: 'home overview summary' },
