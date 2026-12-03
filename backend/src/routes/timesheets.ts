@@ -18,17 +18,19 @@ import { currentUser, requireAuth, requireRole, type AuthUser } from '../auth.js
 import { HttpError, assertId, isISODate, isUuid, str } from '../http.js';
 import {
   fetchTimesheets, isEntryLocked, loadAllocations, loadApprovedLeaves, loadCalendars, loadEmployees, lockDoc,
-  type EntryLean, type Timesheet, type TimesheetEntry, type TimesheetLean, type TimesheetTask, type Tx,
+  isProjectWorkEntry, type EntryLean, type Timesheet, type TimesheetEntry,
+  type TimesheetTask, type Tx, type WorkActivityTimesheet, type WorkActivityTimesheetLean, type WorkActivityEntryLean,
 } from '../data.js';
 import { Project } from '../models/project.js';
 import { OvertimeRequestModel } from '../models/requests.js';
 import { TimesheetEvent, TimesheetModel, type EVENT_ACTIONS } from '../models/timesheet.js';
-import { canSee, managedProjectIds, visibleEmployeeIds } from '../scope.js';
+import { canSee, directReportIds, managedProjectIds, visibleEmployeeIds } from '../scope.js';
 import { readPolicy, readSettings, type OvertimePolicy } from './organisation.js';
 import { addDays, currentWeekStart, startOfWeek, sum, weekDates } from '../lib/dates.js';
 import { allocationsForWeek, computeOvertime, dailyTotals, entryTotal, expectedWeekHours, halfDayHours, leaveHours } from '../lib/workCalc.js';
-import { ENTRY_TYPES, TASK_STATUSES } from '../models/timesheet.js';
+import { ENTRY_TYPES, TASK_STATUSES, TRAINING_SOURCES, type TrainingSource } from '../models/timesheet.js';
 import { config } from '../config.js';
+import { activitiesEnabled } from '../lib/activityRollout.js';
 import type { EntryType } from '../data.js';
 
 const MAX_DESCRIPTION = 2000;
@@ -117,6 +119,9 @@ interface NewEvent {
   actorId: string;
   action: (typeof EVENT_ACTIONS)[number];
   projectId: string | null;
+  entryId?: string;
+  activityKind?: 'training' | 'event';
+  activityName?: string;
   comment: string | null;
 }
 
@@ -124,8 +129,8 @@ async function addEvents(session: ClientSession, events: NewEvent[]): Promise<vo
   if (events.length) await TimesheetEvent.insertMany(events, { session });
 }
 
-async function loadOne(org: string, id: string, tx?: Tx): Promise<Timesheet> {
-  const ts = (await fetchTimesheets(org, { ids: [id] }, tx))[0];
+async function loadOne(org: string, id: string, tx?: Tx, includeActivities = false): Promise<Timesheet> {
+  const ts = (await fetchTimesheets(org, { ids: [id], includeActivities }, tx))[0];
   if (!ts) throw new HttpError(404, 'Timesheet not found.');
   return ts;
 }
@@ -175,7 +180,67 @@ const defined = <T extends object>(o: T): T => Object.fromEntries(Object.entries
 
 // ------------------------------------------------------------ save / submit
 
-async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean): Promise<Timesheet> {
+type ManualEntry = Exclude<WorkActivityEntryLean, EntryLean>;
+
+function saveManualEntries(
+  stored: ManualEntry[], inputs: Record<string, unknown>[], removed: unknown,
+  increment: number, halfDay: number, allowWeekendEntry: boolean, submit: boolean,
+): ManualEntry[] {
+  if (removed !== undefined && (!Array.isArray(removed) || removed.some((id) => !isUuid(id)))) {
+    throw new HttpError(400, 'Removed activity IDs must be a list of valid IDs.');
+  }
+  const entries = new Map(stored.map((entry) => [entry.entryId, entry]));
+  const removals = new Set<string>((removed ?? []) as string[]);
+  for (const id of removals) {
+    const previous = entries.get(id);
+    if (!previous) throw new HttpError(409, 'This activity no longer exists. Reload the timesheet.');
+    if (previous.status !== 'draft') throw new HttpError(409, 'Only draft activities can be removed.');
+    entries.delete(id);
+  }
+  const seen = new Set<string>();
+  for (const input of inputs) {
+    const { entryId, activityKind, trainingSource } = input;
+    if (!isUuid(entryId) || entryId !== entryId.toLowerCase() || seen.has(entryId) || removals.has(entryId)) {
+      throw new HttpError(400, 'Each activity must have a unique, stable ID.');
+    }
+    seen.add(entryId);
+    if (input.projectId !== undefined || input.lmsCourseId !== undefined) throw new HttpError(400, 'Manual activities cannot specify a project or LMS course ID.');
+    const previous = entries.get(entryId);
+    if (previous && previous.activityKind !== activityKind) throw new HttpError(400, 'An activity cannot change category.');
+    if (previous && isEntryLocked(previous.status)) continue;
+    const name = str(input.name).trim();
+    const description = str(input.description).trim();
+    if (!name || name.length > MAX_TASK_TITLE || !description || description.length > MAX_DESCRIPTION) {
+      throw new HttpError(400, 'Enter an activity name (up to 200 characters) and description (up to 2000 characters).');
+    }
+    const entryTypes = validateEntryTypes(input.entryTypes);
+    if (entryTypes.includes('overtime')) throw new HttpError(400, 'Overtime cannot be assigned to Training or Events.');
+    const hours = validateHours(input.hours, increment).map((h, i) =>
+      entryTypes[i] === 'half_day' ? halfDay : entryTypes[i] === 'regular' ? h : 0,
+    );
+    if (!allowWeekendEntry && (hours[5]! > 0 || hours[6]! > 0)) throw new HttpError(400, 'Weekend entries are not allowed by your organisation.');
+    const { managerComment, originalHours, reviewedBy, reviewedAt } = previous ?? {};
+    const fields = {
+      entryId, name, description, hours, entryTypes, tasks: [], status: previous?.status ?? 'draft' as const,
+      ...(managerComment === undefined ? {} : { managerComment }),
+      ...(originalHours === undefined ? {} : { originalHours }),
+      ...(reviewedBy === undefined ? {} : { reviewedBy }),
+      ...(reviewedAt === undefined ? {} : { reviewedAt }),
+      updatedAt: new Date(),
+    };
+    if (activityKind === 'training' && TRAINING_SOURCES.includes(trainingSource as TrainingSource)) {
+      const lmsCourseId = previous?.activityKind === 'training' && trainingSource === 'company_lms' ? previous.lmsCourseId : undefined;
+      entries.set(entryId, { ...fields, activityKind, trainingSource: trainingSource as TrainingSource, ...(lmsCourseId ? { lmsCourseId } : {}) });
+    } else if (activityKind === 'event' && trainingSource === undefined) {
+      entries.set(entryId, { ...fields, activityKind });
+    } else throw new HttpError(400, 'Choose a valid activity category and training source where applicable.');
+  }
+  return [...entries.values()].map((entry) =>
+    submit && seen.has(entry.entryId) && !isEntryLocked(entry.status) && entryTotal(entry) > 0 ? { ...entry, status: 'pending' } : entry,
+  );
+}
+
+async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean): Promise<Timesheet | WorkActivityTimesheet> {
   const b = (body ?? {}) as Record<string, unknown>;
   if (!isISODate(b.weekStart)) throw new HttpError(400, 'Week is required.', { weekStart: 'Week is required.' });
   if (b.entries !== undefined && !Array.isArray(b.entries)) throw new HttpError(400, 'Entries must be a list.');
@@ -187,20 +252,41 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
   const weekEnd = addDays(weekStart, 6);
   const dates = weekDates(weekStart);
   const org = user.organisationId;
-  const [settings, policy] = await Promise.all([readSettings(org), readPolicy(org)]);
   const inputs = (b.entries ?? []) as Array<Record<string, unknown>>;
+  if (inputs.some((entry) => !entry || typeof entry !== 'object' || Array.isArray(entry))) {
+    throw new HttpError(400, 'Each timesheet entry must be an object.');
+  }
+  const mixedActivities = activitiesEnabled() && b.activities === true;
+  const projectInputs = inputs.filter((entry) => entry.activityKind === undefined || entry.activityKind === 'project');
+  const manualInputs = inputs.filter((entry) => entry.activityKind === 'training' || entry.activityKind === 'event');
+  if ((!mixedActivities && (b.activities === true || b.removedEntryIds !== undefined || manualInputs.length > 0))
+    || inputs.length !== projectInputs.length + manualInputs.length) {
+    throw new HttpError(400, 'Only project entries can currently be saved or submitted.');
+  }
+
+  const [settings, policy] = await Promise.all([readSettings(org), readPolicy(org)]);
 
   const run = () =>
     withTransaction(async (session) => {
       // Locking (or creating) the week's document serialises concurrent saves; the unique index on
       // (employeeId, weekStart) makes duplicate weekly timesheets impossible.
-      let stored = await lockDoc<TimesheetLean>(TimesheetModel, { employeeId: user.id, weekStart }, session);
+      let stored = await lockDoc<WorkActivityTimesheetLean>(TimesheetModel, { employeeId: user.id, weekStart }, session);
       if (!stored) {
         const [created] = await TimesheetModel.create([{ organisationId: org, employeeId: user.id, weekStart, entries: [] }], { session });
-        stored = created!.toObject() as unknown as TimesheetLean;
+        stored = created!.toObject() as unknown as WorkActivityTimesheetLean;
+      }
+      // The project-only save replaces the entries array. Protect any activity rows until mixed saves are enabled.
+      if (!mixedActivities && !stored.entries.every(isProjectWorkEntry)) {
+        throw new HttpError(409, 'Timesheets with non-project activities cannot currently be edited.');
+      }
+      const submitted = stored.entries.filter((entry) => entry.status !== 'draft');
+      const hasActivityChanges = manualInputs.length > 0
+        || (b.removedEntryIds !== undefined && (!Array.isArray(b.removedEntryIds) || b.removedEntryIds.length > 0));
+      if (mixedActivities && hasActivityChanges && submitted.length > 0 && submitted.every((entry) => entry.status === 'approved')) {
+        throw new HttpError(409, 'This timesheet is fully approved. Training and Events are locked until an administrator reopens the week.');
       }
       const tsId = stored._id;
-      const storedByProject = new Map<string, EntryLean>(stored.entries.map((e) => [e.projectId, e]));
+      const storedByProject = new Map<string, EntryLean>(stored.entries.filter(isProjectWorkEntry).map((e) => [e.projectId, e]));
       const existing = await loadOne(org, tsId, session);
 
       const allocations = allocationsForWeek(await loadAllocations(org, { from: weekStart, to: weekEnd, employeeIds: [user.id] }, session), user.id, weekStart);
@@ -215,7 +301,7 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
       const halfDay = halfDayHours(user, calendar);
 
       const seen = new Set<string>();
-      const entries: TimesheetEntry[] = inputs.map((input) => {
+      const entries: TimesheetEntry[] = projectInputs.map((input) => {
         const projectId = str(input.projectId);
         if (seen.has(projectId)) throw new HttpError(400, 'Each project can appear only once on a timesheet.');
         seen.add(projectId);
@@ -254,7 +340,12 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
       // Locked entries omitted from the payload are preserved.
       for (const prev of existing.entries) if (isEntryLocked(prev.status) && !seen.has(prev.projectId)) entries.push(prev);
 
-      const daily = dailyTotals(entries);
+      const storedManual = stored.entries.filter((entry): entry is ManualEntry => !isProjectWorkEntry(entry));
+      const manual = mixedActivities ? saveManualEntries(storedManual, manualInputs, b.removedEntryIds, settings.hourIncrement, halfDay, settings.allowWeekendEntry, submit) : [];
+      if (manual.some((entry) => seen.has(entry.entryId) || stored.entries.some((project) => isProjectWorkEntry(project) && (project.projectId === entry.entryId || project.entryId === entry.entryId)))) {
+        throw new HttpError(400, 'Activity IDs cannot match project entry IDs.');
+      }
+      const daily = dailyTotals([...entries, ...manual]);
       if (daily.some((d) => d > 24)) throw new HttpError(400, 'A day cannot exceed 24 hours in total.');
       const fullLeaveDay = dates.findIndex((d, i) => daily[i]! > 0 && leaves.some((l) => l.date === d && l.duration === 'full'));
       if (fullLeaveDay >= 0) throw new HttpError(400, `You are on approved full-day leave on ${dates[fullLeaveDay]}, so no hours can be recorded that day.`);
@@ -262,16 +353,19 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
       const halfLeaveDay = dates.findIndex((d, i) => daily[i]! > halfDayCap && leaves.some((l) => l.date === d && l.duration === 'half'));
       if (halfLeaveDay >= 0) throw new HttpError(400, `You are on approved half-day leave on ${dates[halfLeaveDay]}, so at most ${halfDayCap}h can be recorded that day.`);
 
-      const wasSubmitted = existing.entries.some((e) => e.status !== 'draft');
+      const wasSubmitted = [...existing.entries, ...storedManual].some((e) => e.status !== 'draft');
       const overtimeChoice = parseOvertimeChoice(b.overtimeProjectChoice, entries);
       if (submit) {
         const editable = entries.filter((e) => !isEntryLocked(e.status));
-        if (!editable.length) throw new HttpError(409, 'All entries for this week are already submitted.');
-        if (sum(editable.map(entryTotal)) <= 0) throw new HttpError(400, 'Enter your project hours before submitting.');
+        const originallyLocked = new Set(storedManual.filter((entry) => isEntryLocked(entry.status)).map((entry) => entry.entryId));
+        const editableManual = manual.filter((entry) => entry.status === 'pending' && !originallyLocked.has(entry.entryId));
+        if (!editable.length && !editableManual.length) throw new HttpError(409, 'All entries for this week are already submitted.');
+        if (sum([...editable, ...editableManual].map(entryTotal)) <= 0) throw new HttpError(400, mixedActivities ? 'Enter your working hours before submitting.' : 'Enter your project hours before submitting.');
         // The employee's adjusted weekly target (daily target × working days, minus approved leave/holiday
         // hours) must be met before submitting — re-checked here, not just previewed by the frontend.
         const weeklyExpected = expectedWeekHours(user, calendar, leaves, weekStart);
-        const weeklyEntered = sum(daily);
+        const submittedManual = manual.filter((entry) => isEntryLocked(entry.status));
+        const weeklyEntered = mixedActivities ? sum([...entries, ...submittedManual].map(entryTotal)) : sum(daily);
         if (weeklyEntered < weeklyExpected) {
           throw new HttpError(400, `You have logged ${weeklyEntered}h this week, below your expected ${weeklyExpected}h (adjusted for approved leave and holidays). Enter at least ${weeklyExpected}h before submitting.`);
         }
@@ -314,6 +408,8 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
         const prev = storedByProject.get(e.projectId);
         return defined({
           projectId: e.projectId,
+          activityKind: prev?.activityKind,
+          entryId: prev?.entryId,
           hours: e.hours,
           entryTypes: e.entryTypes,
           originalHours: prev?.originalHours?.length ? prev.originalHours : undefined,
@@ -326,7 +422,7 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
           updatedAt: now,
         });
       });
-      await TimesheetModel.updateOne({ _id: tsId }, { $set: { entries: toStore, ...(submit ? { submittedAt: now } : {}) } }, { session, runValidators: true });
+      await TimesheetModel.updateOne({ _id: tsId }, { $set: { entries: [...toStore, ...manual], ...(submit ? { submittedAt: now } : {}) } }, { session, runValidators: true });
 
       if (submit) {
         await addEvents(session, [{
@@ -341,7 +437,7 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
 
       const saved = await loadOne(org, tsId, session);
       if (submit) await syncOvertime(session, org, saved, policy, overtimeChoice);
-      return saved;
+      return mixedActivities ? (await fetchTimesheets(org, { ids: [tsId] }, session, true))[0]! : saved;
     });
 
   try {
@@ -355,35 +451,47 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
 
 // ---------------------------------------------------------------- approvals
 
+interface ReviewRef { timesheetId?: unknown; projectId?: unknown; entryId?: unknown }
 interface ReviewTarget {
-  timesheet: TimesheetLean;
-  entry: EntryLean;
+  timesheet: WorkActivityTimesheetLean;
+  entry: WorkActivityEntryLean;
 }
 
-/**
- * Locks the timesheets holding the given entries and checks the reviewer may act on each of them.
- * Returns one target per requested item, in order.
- */
-async function lockEntriesForReview(session: ClientSession, user: AuthUser, items: Array<{ timesheetId?: unknown; projectId?: unknown }>): Promise<ReviewTarget[]> {
-  const pairs = items.map((item) => {
-    if (!isUuid(item.timesheetId) || !isUuid(item.projectId)) throw new HttpError(404, 'Timesheet entry not found.');
-    return { timesheetId: item.timesheetId, projectId: item.projectId };
-  });
-  const timesheetIds = [...new Set(pairs.map((p) => p.timesheetId))];
-  const filter = { organisationId: user.organisationId, _id: { $in: timesheetIds } };
-  await TimesheetModel.updateMany(filter, { $inc: { __v: 1 } }, { session, timestamps: false });
-  const sheets = new Map((await TimesheetModel.find(filter).session(session).lean<TimesheetLean[]>()).map((t) => [t._id, t]));
-  const managers = new Map(
-    (await Project.find({ _id: { $in: [...new Set(pairs.map((p) => p.projectId))] } }).select('managerId').session(session).lean<Array<{ _id: string; managerId: string }>>()).map((p) => [p._id, p.managerId]),
-  );
+function entrySelector(entry: WorkActivityEntryLean) {
+  return isProjectWorkEntry(entry) ? { 'entries.projectId': entry.projectId } : { 'entries.entryId': entry.entryId };
+}
 
-  return pairs.map(({ timesheetId, projectId }) => {
+/** Resolve and authorize every target in the same transaction as the review. */
+async function lockEntriesForReview(session: ClientSession, user: AuthUser, items: ReviewRef[]): Promise<ReviewTarget[]> {
+  const seen = new Set<string>();
+  const pairs = items.map((item) => {
+    if (!item || !isUuid(item.timesheetId) || (item.projectId !== undefined ? !isUuid(item.projectId) || item.entryId !== undefined : !isUuid(item.entryId))) {
+      throw new HttpError(404, 'Timesheet entry not found.');
+    }
+    if (item.entryId !== undefined && !activitiesEnabled()) throw new HttpError(403, 'Activity review is unavailable.');
+    const key = `${item.timesheetId}|${item.projectId ?? item.entryId}`;
+    if (seen.has(key)) throw new HttpError(400, 'Select each entry only once.');
+    seen.add(key);
+    return { timesheetId: item.timesheetId, projectId: item.projectId, entryId: item.entryId };
+  });
+  const organisationId = user.organisationId;
+  const filter = { organisationId, _id: { $in: [...new Set(pairs.map((p) => p.timesheetId))] } };
+  await TimesheetModel.updateMany(filter, { $inc: { __v: 1 } }, { session, timestamps: false });
+  const sheets = new Map((await TimesheetModel.find(filter).session(session).lean<WorkActivityTimesheetLean[]>()).map((t) => [t._id, t]));
+  const projectIds = pairs.flatMap((pair) => typeof pair.projectId === 'string' ? [pair.projectId] : []);
+  const managers = new Map(
+    (await Project.find({ organisationId, _id: { $in: projectIds } }).select('managerId').session(session).lean<Array<{ _id: string; managerId: string }>>()).map((p) => [p._id, p.managerId]),
+  );
+  const directReports = user.systemRole === 'manager' && pairs.some((p) => p.entryId !== undefined)
+    ? await directReportIds(user, session) : new Set<string>();
+  return pairs.map(({ timesheetId, projectId, entryId }) => {
     const timesheet = sheets.get(timesheetId);
-    const entry = timesheet?.entries.find((e) => e.projectId === projectId);
-    if (!timesheet || !entry || !managers.has(projectId)) throw new HttpError(404, 'Timesheet entry not found.');
+    const entry = timesheet?.entries.find((e) => isProjectWorkEntry(e) ? e.projectId === projectId : e.entryId === entryId);
+    if (!timesheet || !entry || (isProjectWorkEntry(entry) && !managers.has(entry.projectId))) throw new HttpError(404, 'Timesheet entry not found.');
+    if (timesheet.employeeId === user.id) throw new HttpError(403, 'You cannot review your own timesheet entries.');
     if (user.systemRole !== 'admin') {
-      if (managers.get(projectId) !== user.id) throw new HttpError(403, 'Only the project manager of this project can review these hours.');
-      if (timesheet.employeeId === user.id) throw new HttpError(403, 'You cannot review your own timesheet entries. An administrator must review them.');
+      const authorized = isProjectWorkEntry(entry) ? managers.get(entry.projectId) === user.id : directReports.has(timesheet.employeeId);
+      if (!authorized) throw new HttpError(403, 'Only the assigned reviewer can review these hours.');
     }
     return { timesheet, entry };
   });
@@ -392,17 +500,32 @@ async function lockEntriesForReview(session: ClientSession, user: AuthUser, item
 export const timesheetsRouter = Router();
 timesheetsRouter.use(requireAuth);
 
+timesheetsRouter.get('/me/activity-access', requireRole('associate'), (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ enabled: activitiesEnabled() });
+});
+
 /** GET /api/timesheets?employeeId=&weekStart= — scoped to what the user may see. */
 timesheetsRouter.get('/', async (req, res) => {
   const user = currentUser(res);
+  if (req.query.activities === '1') {
+    if (!activitiesEnabled() || user.systemRole !== 'associate') throw new HttpError(403, 'Work activity access is unavailable.');
+    const weekStart = req.query.weekStart;
+    if (!isISODate(weekStart)) throw new HttpError(400, 'weekStart must be a date (YYYY-MM-DD).');
+    res.json(await fetchTimesheets(user.organisationId, { employeeIds: [user.id], weekStart }, undefined, true));
+    return;
+  }
   const scope = await visibleEmployeeIds(user);
   const employeeId = str(req.query.employeeId);
   const weekStart = str(req.query.weekStart);
   if (employeeId && !canSee(scope, employeeId)) throw new HttpError(403, 'You do not have permission to view these timesheets.');
   if (weekStart && !isISODate(weekStart)) throw new HttpError(400, 'weekStart must be a date (YYYY-MM-DD).');
+  const includeActivities = activitiesEnabled();
   const list = await fetchTimesheets(user.organisationId, {
     ...(employeeId ? { employeeIds: [employeeId] } : scope === 'all' ? {} : { employeeIds: [...scope] }),
     ...(weekStart ? { weekStart } : {}),
+    includeActivities,
+    ...(includeActivities && user.systemRole === 'manager' ? { activityEmployeeIds: await directReportIds(user) } : {}),
   });
   res.json(list);
 });
@@ -420,7 +543,7 @@ timesheetsRouter.post('/me/submit', requireRole('associate'), async (req, res) =
 /** GET /api/timesheets/:id */
 timesheetsRouter.get('/:id', async (req, res) => {
   const user = currentUser(res);
-  const ts = await loadOne(user.organisationId, assertId(req.params.id, 'Timesheet'));
+  const ts = await loadOne(user.organisationId, assertId(req.params.id, 'Timesheet'), undefined, activitiesEnabled() && user.systemRole !== 'manager');
   if (!canSee(await visibleEmployeeIds(user), ts.employeeId)) throw new HttpError(403, 'You do not have permission to view this timesheet.');
   res.json(ts);
 });
@@ -432,16 +555,19 @@ timesheetsRouter.post('/:id/reopen', requireRole('admin'), async (req, res) => {
   const reason = str(req.body?.reason);
   if (!reason) throw new HttpError(400, 'Reason is required.', { reason: 'Reason is required.' });
   const ts = await withTransaction(async (session) => {
-    const before = await lockDoc<TimesheetLean>(TimesheetModel, { organisationId: user.organisationId, _id: id }, session);
+    const before = await lockDoc<WorkActivityTimesheetLean>(TimesheetModel, { organisationId: user.organisationId, _id: id }, session);
     if (!before) throw new HttpError(404, 'Timesheet not found.');
+    if (!activitiesEnabled() && before.entries.some((entry) => !isProjectWorkEntry(entry))) throw new HttpError(403, 'Activity review is unavailable.');
     if (before.entries.every((e) => e.status === 'draft')) throw new HttpError(409, 'This timesheet has not been submitted.');
+    const mixed = before.entries.some((entry) => !isProjectWorkEntry(entry));
+    const row = mixed ? 'entries.$[submitted]' : 'entries.$[]';
     await TimesheetModel.updateOne(
       { _id: id },
-      { $set: { 'entries.$[].status': 'returned', 'entries.$[].managerComment': reason, 'entries.$[].updatedAt': new Date() } },
-      { session },
+      { $set: { [`${row}.status`]: 'returned', [`${row}.managerComment`]: reason, [`${row}.updatedAt`]: new Date() } },
+      { session, ...(mixed ? { arrayFilters: [{ 'submitted.status': { $ne: 'draft' } }] } : {}) },
     );
     await addEvents(session, [{ timesheetId: id, actorId: user.id, action: 'reopened', projectId: null, comment: reason }]);
-    return loadOne(user.organisationId, id, session);
+    return loadOne(user.organisationId, id, session, activitiesEnabled());
   });
   res.json(ts);
 });
@@ -460,12 +586,21 @@ approvalsRouter.get('/', async (req, res) => {
   if (weekStart && !isISODate(weekStart)) throw new HttpError(400, 'weekStart must be a date (YYYY-MM-DD).');
   if (projectId && !isUuid(projectId)) return void res.json([]);
   const scope = user.systemRole === 'admin' ? null : [...(await managedProjectIds(user))];
+  const reportingEmployees = activitiesEnabled() && scope && !projectId ? await directReportIds(user) : new Set<string>();
 
   // Timesheets holding at least one matching entry; the entries themselves are filtered below.
   const entryMatch: Record<string, unknown> = { status: status === 'all' ? { $ne: 'draft' } : status };
   if (scope || projectId) entryMatch.projectId = { ...(scope ? { $in: scope } : {}), ...(projectId ? { $eq: projectId } : {}) };
-  const ids = (await TimesheetModel.distinct('_id', { organisationId: org, ...(weekStart ? { weekStart } : {}), entries: { $elemMatch: entryMatch } })) as string[];
-  const timesheets = ids.length ? await fetchTimesheets(org, { ids }) : [];
+  const includeActivities = activitiesEnabled();
+  const assignments: Record<string, unknown>[] = [{ entries: { $elemMatch: entryMatch } }];
+  if (includeActivities && !projectId) {
+    assignments.push({
+      ...(scope ? { employeeId: { $in: [...reportingEmployees] } } : {}),
+      entries: { $elemMatch: { activityKind: { $in: ['training', 'event'] }, status: entryMatch.status } },
+    });
+  }
+  const ids = (await TimesheetModel.distinct('_id', { organisationId: org, ...(weekStart ? { weekStart } : {}), $or: assignments })) as string[];
+  const timesheets = ids.length ? await fetchTimesheets(org, { ids, includeActivities }) : [];
   if (!timesheets.length) return void res.json([]);
 
   const weeks = timesheets.map((t) => t.weekStart).sort();
@@ -484,8 +619,23 @@ approvalsRouter.get('/', async (req, res) => {
   const items = [];
   for (const ts of timesheets) {
     const emp = employees.get(ts.employeeId);
-    if (!emp) continue;
+    if (!emp || emp.id === user.id) continue;
     const allocs = allocationsForWeek(allocations, emp.id, ts.weekStart);
+    const projectHours = sum(ts.entries.filter((entry) => entry.status !== 'draft').map(entryTotal));
+    const submittedActivities = (ts.activities ?? []).filter((entry) => entry.status !== 'draft');
+    const categoryHours = {
+      project: projectHours,
+      training: sum(submittedActivities.filter((entry) => entry.activityKind === 'training').map(entryTotal)),
+      event: sum(submittedActivities.filter((entry) => entry.activityKind === 'event').map(entryTotal)),
+    };
+    const allSubmitted = [...ts.entries.filter((entry) => entry.status !== 'draft'), ...submittedActivities];
+    const statusList = allSubmitted.map((entry) => entry.status);
+    const weekStatus = statusList.includes('returned') ? 'returned' : statusList.includes('rejected') ? 'rejected'
+      : statusList.every((value) => value === 'approved') ? 'approved' : statusList.includes('approved') ? 'partially_approved' : 'submitted';
+    const timesheetTotal = includeActivities ? sum(Object.values(categoryHours)) : sum(ts.entries.map(entryTotal));
+    const expectedHours = expectedWeekHours(emp, calendars.get(emp.calendarId), leaves, ts.weekStart);
+    const employee = { id: emp.id, name: emp.name, designation: emp.designation, weeklyCapacity: emp.weeklyCapacity, calendarId: emp.calendarId };
+    const common = { timesheetId: ts.id, weekStart: ts.weekStart, employee, categoryHours, weekStatus, timesheetTotal, expectedHours, weekAllocatedHours: sum(allocs.map((a) => a.weeklyHours)), weekAllocationCount: allocs.length };
     for (const entry of ts.entries) {
       if (entry.status === 'draft') continue;
       if (allowed && !allowed.has(entry.projectId)) continue;
@@ -495,19 +645,21 @@ approvalsRouter.get('/', async (req, res) => {
       if (!project) continue;
       items.push({
         id: `${ts.id}|${entry.projectId}`,
-        timesheetId: ts.id,
-        weekStart: ts.weekStart,
-        employee: { id: emp.id, name: emp.name, designation: emp.designation, weeklyCapacity: emp.weeklyCapacity, calendarId: emp.calendarId },
-        project,
-        entry,
+        ...common, project, entry,
         total: entryTotal(entry),
         allocation: allocs.find((a) => a.projectId === entry.projectId) ?? null,
-        timesheetTotal: sum(ts.entries.map(entryTotal)),
-        expectedHours: expectedWeekHours(emp, calendars.get(emp.calendarId), leaves, ts.weekStart),
-        weekAllocatedHours: sum(allocs.map((a) => a.weeklyHours)),
-        weekAllocationCount: allocs.length,
-        history: ts.history.filter((h) => !h.projectId || h.projectId === entry.projectId),
+        history: ts.history.filter((h) => !h.entryId && (!h.projectId || h.projectId === entry.projectId)),
       });
+    }
+    if (!projectId && emp.id !== user.id && (user.systemRole === 'admin' || reportingEmployees.has(emp.id))) {
+      for (const entry of submittedActivities) {
+        if (status !== 'all' && entry.status !== status) continue;
+        items.push({
+          ...common, id: `${ts.id}|${entry.entryId}`, activity: entry,
+          total: entryTotal(entry),
+          history: ts.history.filter((h) => h.entryId === entry.entryId || (!h.entryId && !h.projectId)),
+        });
+      }
     }
   }
   items.sort((a, b) => b.weekStart.localeCompare(a.weekStart) || a.employee.name.localeCompare(b.employee.name));
@@ -518,7 +670,7 @@ approvalsRouter.get('/', async (req, res) => {
 approvalsRouter.post('/review', async (req, res) => {
   const user = currentUser(res);
   const action = str(req.body?.action);
-  const items = req.body?.items as Array<{ timesheetId?: unknown; projectId?: unknown }> | undefined;
+  const items = req.body?.items as ReviewRef[] | undefined;
   const comment = str(req.body?.comment) || null;
   if (!['approved', 'rejected', 'returned'].includes(action)) throw new HttpError(400, 'Unknown review action.');
   if (!Array.isArray(items) || !items.length) throw new HttpError(400, 'Select at least one entry.');
@@ -535,7 +687,7 @@ approvalsRouter.post('/review', async (req, res) => {
     await TimesheetModel.bulkWrite(
       targets.map(({ timesheet, entry }) => ({
         updateOne: {
-          filter: { _id: timesheet._id, 'entries.projectId': entry.projectId },
+          filter: { _id: timesheet._id, ...entrySelector(entry) },
           update: {
             $set: {
               'entries.$.status': action,
@@ -549,14 +701,14 @@ approvalsRouter.post('/review', async (req, res) => {
       })),
       { session, ordered: true },
     );
-    const eventTargets = action === 'returned'
-      ? targets
-      : [...new Map(targets.map((target) => [`${target.timesheet._id}:${target.entry.projectId}`, target])).values()];
-    await addEvents(session, eventTargets.map(({ timesheet, entry }) => ({ timesheetId: timesheet._id, actorId: user.id, action: action as 'approved' | 'rejected' | 'returned', projectId: entry.projectId, comment })));
-    // Rejecting hours also rejects their auto-flagged overtime.
-    if (action === 'rejected') {
+    await addEvents(session, targets.map(({ timesheet, entry }) => ({
+      timesheetId: timesheet._id, actorId: user.id, action: action as 'approved' | 'rejected' | 'returned', comment,
+      ...(isProjectWorkEntry(entry) ? { projectId: entry.projectId } : { projectId: null, entryId: entry.entryId, activityKind: entry.activityKind, activityName: entry.name }),
+    })));
+    const rejectedProjects = targets.flatMap(({ timesheet, entry }) => isProjectWorkEntry(entry) ? [{ timesheetId: timesheet._id, projectId: entry.projectId }] : []);
+    if (action === 'rejected' && rejectedProjects.length) {
       await OvertimeRequestModel.updateMany(
-        { status: 'pending', $or: targets.map(({ timesheet, entry }) => ({ timesheetId: timesheet._id, projectId: entry.projectId })) },
+        { status: 'pending', $or: rejectedProjects },
         { $set: { status: 'rejected', reviewerId: user.id, reviewerComment: 'Underlying timesheet hours were rejected.', reviewedAt: now } },
         { session },
       );
@@ -577,9 +729,12 @@ approvalsRouter.post('/modify', async (req, res) => {
   const ts = await withTransaction(async (session) => {
     const [target] = await lockEntriesForReview(session, user, [{ timesheetId: req.body?.timesheetId, projectId: req.body?.projectId }]);
     const { timesheet, entry } = target!;
+    if (!isProjectWorkEntry(entry)) throw new HttpError(400, 'Only project hours can be modified by a reviewer.');
     if (entry.status !== 'pending') throw new HttpError(409, 'Only pending entries can be modified.');
+    const mixed = timesheet.entries.filter((e) => !isProjectWorkEntry(e));
+    if (mixed.length && !activitiesEnabled()) throw new HttpError(403, 'Activity review is unavailable.');
     const others = timesheet.entries.filter((e) => e.projectId !== entry.projectId);
-    const daily = dailyTotals([...others.map((o) => ({ projectId: '', hours: o.hours })), { projectId: entry.projectId, hours }]);
+    const daily = dailyTotals([...others, { hours }]);
     if (daily.some((d) => d > 24)) throw new HttpError(400, 'A day cannot exceed 24 hours in total.');
     await TimesheetModel.updateOne(
       { _id: timesheet._id, 'entries.projectId': entry.projectId },
@@ -595,7 +750,7 @@ approvalsRouter.post('/modify', async (req, res) => {
       { session },
     );
     await addEvents(session, [{ timesheetId: timesheet._id, actorId: user.id, action: 'modified', projectId: entry.projectId, comment: reason }]);
-    const saved = await loadOne(org, timesheet._id, session);
+    const saved = await loadOne(org, timesheet._id, session, activitiesEnabled());
     await syncOvertime(session, org, saved, policy);
     return saved;
   });

@@ -5,7 +5,7 @@ import { Calendar as CalendarModel, Holiday } from './models/calendar.js';
 import { AllocationModel } from './models/project.js';
 import { LeaveRequestModel } from './models/requests.js';
 import { LeaveType, LeaveBalance, LeaveBalanceTransaction } from './models/leave.js';
-import { TimesheetEvent, TimesheetModel } from './models/timesheet.js';
+import { TimesheetEvent, TimesheetModel, timesheetEntryId, type ActivityKind, type TrainingSource } from './models/timesheet.js';
 import type { CalendarLike } from './lib/workCalc.js';
 
 /** The transaction a query belongs to, or null / undefined when it runs on its own. */
@@ -418,6 +418,9 @@ export interface ApprovalEvent {
   actorId: string;
   action: string;
   projectId?: string;
+  entryId?: string;
+  activityKind?: ActivityKind;
+  activityName?: string;
   comment?: string;
 }
 
@@ -426,14 +429,13 @@ export interface Timesheet {
   employeeId: string;
   weekStart: string;
   entries: TimesheetEntry[];
+  activities?: Exclude<WorkActivityEntry, TimesheetEntry>[];
   submittedAt?: string;
   updatedAt: string;
   history: ApprovalEvent[];
 }
 
-/** A timesheet entry as stored (embedded in its timesheet document). */
-export interface EntryLean {
-  projectId: string;
+interface StoredEntryFields {
   hours: number[];
   entryTypes?: EntryType[] | null;
   originalHours?: number[] | null;
@@ -446,6 +448,30 @@ export interface EntryLean {
   updatedAt?: Date;
 }
 
+/** Project row used by the current, project-only workflow. */
+export interface EntryLean extends StoredEntryFields {
+  projectId: string;
+  activityKind?: 'project';
+  entryId?: string;
+}
+
+type ManualActivity =
+  | { activityKind: 'training'; name: string; trainingSource: TrainingSource; lmsCourseId?: string }
+  | { activityKind: 'event'; name: string; trainingSource?: never; lmsCourseId?: never };
+
+export type WorkActivityEntryLean = EntryLean | (StoredEntryFields & ManualActivity & {
+  entryId: string;
+  projectId?: never;
+  description: string;
+});
+
+export type WorkActivityEntry =
+  | (TimesheetEntry & { activityKind: 'project'; entryId: string })
+  | (Omit<TimesheetEntry, 'projectId'> & ManualActivity & { entryId: string; projectId?: never });
+
+export const isProjectWorkEntry = (entry: WorkActivityEntryLean): entry is EntryLean =>
+  entry.activityKind === undefined || entry.activityKind === 'project';
+
 export interface TimesheetLean {
   _id: string;
   organisationId: string;
@@ -456,6 +482,8 @@ export interface TimesheetLean {
   entries: EntryLean[];
 }
 
+export type WorkActivityTimesheetLean = Omit<TimesheetLean, 'entries'> & { entries: WorkActivityEntryLean[] };
+
 interface EventLean {
   _id: string;
   timesheetId: string;
@@ -463,12 +491,14 @@ interface EventLean {
   actorId: string;
   action: string;
   projectId?: string | null;
+  entryId?: string;
+  activityKind?: ActivityKind;
+  activityName?: string;
   comment?: string | null;
 }
 
-export const toEntry = (e: EntryLean): TimesheetEntry =>
-  compact<TimesheetEntry>({
-    projectId: e.projectId,
+function entryFields(e: StoredEntryFields): Omit<TimesheetEntry, 'projectId'> {
+  return compact<Omit<TimesheetEntry, 'projectId'>>({
     hours: e.hours,
     entryTypes: e.entryTypes?.length === 7 ? e.entryTypes : Array(7).fill('regular'),
     description: e.description ?? '',
@@ -479,6 +509,23 @@ export const toEntry = (e: EntryLean): TimesheetEntry =>
     reviewedBy: e.reviewedBy,
     reviewedAt: iso(e.reviewedAt),
   });
+}
+
+export const toEntry = (e: EntryLean): TimesheetEntry => ({ projectId: e.projectId, ...entryFields(e) });
+
+/** Activity-aware mapper for later workflows. Legacy IDs are normalized without updating records. */
+export function toWorkActivityEntry(entry: WorkActivityEntryLean): WorkActivityEntry {
+  const fields = entryFields(entry);
+  if (isProjectWorkEntry(entry)) {
+    return { ...fields, activityKind: 'project', entryId: timesheetEntryId(entry) ?? entry.projectId, projectId: entry.projectId };
+  }
+  const { activityKind, entryId, name } = entry;
+  if (activityKind === 'event') return { ...fields, activityKind, entryId, name };
+  return {
+    ...fields, activityKind, entryId, name, trainingSource: entry.trainingSource,
+    ...(entry.lmsCourseId === undefined ? {} : { lmsCourseId: entry.lmsCourseId }),
+  };
+}
 
 export interface TimesheetFilter {
   ids?: string[];
@@ -486,30 +533,45 @@ export interface TimesheetFilter {
   weekStart?: string;
   from?: string;
   to?: string;
+  includeActivities?: boolean;
+  activityEmployeeIds?: Set<string>;
 }
 
 /** Loads timesheets (entries are embedded) and their history in two queries. */
-export async function fetchTimesheets(org: string, f: TimesheetFilter = {}, tx?: Tx): Promise<Timesheet[]> {
+export type WorkActivityTimesheet = Omit<Timesheet, 'entries'> & { entries: WorkActivityEntry[] };
+
+export function fetchTimesheets(org: string, f?: TimesheetFilter, tx?: Tx): Promise<Timesheet[]>;
+export function fetchTimesheets(org: string, f: TimesheetFilter, tx: Tx | undefined, activities: true): Promise<WorkActivityTimesheet[]>;
+export async function fetchTimesheets(org: string, f: TimesheetFilter = {}, tx?: Tx, activities = false): Promise<(Timesheet | WorkActivityTimesheet)[]> {
   const filter: Record<string, unknown> = { organisationId: org };
   if (f.ids) filter._id = { $in: f.ids };
   if (f.employeeIds) filter.employeeId = { $in: f.employeeIds };
   if (f.weekStart) filter.weekStart = f.weekStart;
   else if (f.from || f.to) filter.weekStart = { ...(f.from ? { $gte: f.from } : {}), ...(f.to ? { $lte: f.to } : {}) };
 
-  const sheets = await TimesheetModel.find(filter).sort({ weekStart: -1, employeeId: 1 }).session(tx ?? null).lean<TimesheetLean[]>();
+  const sheets = await TimesheetModel.find(filter).sort({ weekStart: -1, employeeId: 1 }).session(tx ?? null).lean<WorkActivityTimesheetLean[]>();
   if (!sheets.length) return [];
   const events = await TimesheetEvent.find({ timesheetId: { $in: sheets.map((t) => t._id) } }).sort({ at: 1, _id: 1 }).session(tx ?? null).lean<EventLean[]>();
   const history = new Map<string, ApprovalEvent[]>();
   for (const h of events) {
     const list = history.get(h.timesheetId) ?? [];
-    list.push(compact<ApprovalEvent>({ id: h._id, at: h.at.toISOString(), actorId: h.actorId, action: h.action, projectId: h.projectId, comment: h.comment }));
+    list.push(compact<ApprovalEvent>({
+      id: h._id, at: h.at.toISOString(), actorId: h.actorId, action: h.action, projectId: h.projectId,
+      entryId: h.entryId, activityKind: h.activityKind, activityName: h.activityName, comment: h.comment,
+    }));
     history.set(h.timesheetId, list);
   }
-  return sheets.map((t) => ({
-    ...compact<Omit<Timesheet, 'entries' | 'history'>>({ id: t._id, employeeId: t.employeeId, weekStart: t.weekStart, submittedAt: iso(t.submittedAt), updatedAt: t.updatedAt.toISOString() }),
-    entries: (t.entries ?? []).map(toEntry),
-    history: history.get(t._id) ?? [],
-  }));
+  return sheets.map((t) => {
+    const includeManual = f.includeActivities && (!f.activityEmployeeIds || f.activityEmployeeIds.has(t.employeeId));
+    const fields = {
+      ...compact<Omit<Timesheet, 'entries' | 'history'>>({ id: t._id, employeeId: t.employeeId, weekStart: t.weekStart, submittedAt: iso(t.submittedAt), updatedAt: t.updatedAt.toISOString() }),
+      history: (history.get(t._id) ?? []).filter((event) => activities || includeManual || !event.entryId || event.activityKind === 'project'),
+    };
+    if (activities) return { ...fields, entries: (t.entries ?? []).map(toWorkActivityEntry) };
+    const rows = t.entries ?? [];
+    const manual = includeManual ? rows.map(toWorkActivityEntry).filter((entry) => entry.activityKind !== 'project') : [];
+    return { ...fields, entries: rows.filter(isProjectWorkEntry).map(toEntry), ...(manual.length ? { activities: manual } : {}) };
+  });
 }
 
 /** Number of timesheet entries per status among the timesheets matching `match` and entries matching `entry`. */

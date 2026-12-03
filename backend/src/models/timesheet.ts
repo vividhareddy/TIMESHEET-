@@ -1,9 +1,23 @@
-/** Weekly timesheets (with one embedded entry per project) and their audit trail. */
+/** Weekly timesheets with embedded work activities, and their audit trail. */
 import { Schema, model, type InferSchemaType } from 'mongoose';
 import { js, jsonSchema, mondayDate, uuidId } from './common.js';
 
 export const ENTRY_STATUSES = ['draft', 'pending', 'approved', 'rejected', 'returned'] as const;
 export const EVENT_ACTIONS = ['saved', 'submitted', 'resubmitted', 'approved', 'rejected', 'returned', 'modified', 'reopened'] as const;
+export const ACTIVITY_KINDS = ['project', 'training', 'event'] as const;
+export const TRAINING_SOURCES = ['company_lms', 'other_required'] as const;
+export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
+export type TrainingSource = (typeof TRAINING_SOURCES)[number];
+
+const ENTRY_ID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
+const ENTRY_ID = new RegExp(ENTRY_ID_PATTERN);
+const NAME_MAX = 200;
+const DESCRIPTION_MAX = 2000;
+
+/** Legacy project rows use their existing project ID as the stable identity within the week. */
+export function timesheetEntryId(entry: { entryId?: string | null; projectId?: string | null }): string | undefined {
+  return entry.entryId ?? entry.projectId ?? undefined;
+}
 
 /** Per-day label on a timesheet entry — independent of the approval `status` above. */
 export const ENTRY_TYPES = ['regular', 'half_day', 'overtime', 'leave', 'holiday'] as const;
@@ -41,19 +55,23 @@ const taskSchema = new Schema(
 );
 
 /**
- * One row per project on a weekly timesheet; hours[0..6] = Monday..Sunday. Approved per project.
- * Entries are embedded because they are always read and written with their timesheet; the array
- * order is the display order. A project appears at most once per timesheet (enforced on save).
+ * One row per activity on a weekly timesheet; hours[0..6] = Monday..Sunday.
+ * A project may occur once per week. Manual activities each have their own stable ID.
  */
 const entrySchema = new Schema(
   {
-    projectId: { type: String, required: true, ref: 'Project' },
+    activityKind: { type: String, enum: ACTIVITY_KINDS },
+    entryId: { type: String, match: ENTRY_ID },
+    projectId: { type: String, ref: 'Project' },
+    name: { type: String, trim: true, maxlength: NAME_MAX },
+    trainingSource: { type: String, enum: TRAINING_SOURCES },
+    lmsCourseId: { type: String, trim: true, maxlength: NAME_MAX },
     hours: { type: [Number], required: true, validate: sevenDays(false) },
     /** Per-day label (regular/half_day/overtime/leave); defaults to 'regular' for every day. */
     entryTypes: { type: [String], default: () => Array(7).fill('regular'), validate: sevenEntryTypes },
     /** The employee's hours before an approver modified them; unset when never modified. */
     originalHours: { type: [Number], default: undefined, validate: sevenDays(true) },
-    /** Deprecated: superseded by `tasks`. Kept only so older stored entries keep their historical text. */
+    /** Manual activity description, or historical text on a project entry. */
     description: { type: String, default: '' },
     tasks: { type: [taskSchema], default: () => [] },
     status: { type: String, required: true, enum: ENTRY_STATUSES, default: 'draft' },
@@ -64,6 +82,34 @@ const entrySchema = new Schema(
   },
   { _id: false },
 );
+
+function validActivities(entries: Array<InferSchemaType<typeof entrySchema>>): boolean {
+  const ids = new Set<string>();
+  const projects = new Set<string>();
+  for (const entry of entries) {
+    const id = timesheetEntryId(entry);
+    if (!id || ids.has(id)) return false;
+    ids.add(id);
+    if (entry.activityKind === undefined || entry.activityKind === 'project') {
+      if (!entry.projectId || projects.has(entry.projectId)) return false;
+      if (entry.activityKind === 'project' && !entry.entryId) return false;
+      if (entry.name !== undefined || entry.trainingSource !== undefined || entry.lmsCourseId !== undefined) return false;
+      projects.add(entry.projectId);
+      continue;
+    }
+    if (entry.projectId !== undefined || !entry.entryId || !entry.name?.trim() || !entry.description?.trim() ||
+        entry.description.length > DESCRIPTION_MAX || !Array.isArray(entry.tasks) || entry.tasks.length > 0) return false;
+    if (entry.activityKind === 'event') {
+      if (entry.trainingSource !== undefined || entry.lmsCourseId !== undefined) return false;
+    } else if (entry.activityKind === 'training') {
+      if (!entry.trainingSource || (entry.lmsCourseId !== undefined &&
+          (entry.trainingSource !== 'company_lms' || !entry.lmsCourseId?.trim()))) return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** One weekly timesheet per employee per week (weeks start on Monday). */
 const timesheetSchema = new Schema(
@@ -77,8 +123,8 @@ const timesheetSchema = new Schema(
       type: [entrySchema],
       default: () => [],
       validate: {
-        validator: (entries: Array<{ projectId: string }>) => new Set(entries.map((e) => e.projectId)).size === entries.length,
-        message: 'Each project can appear only once on a timesheet.',
+        validator: validActivities,
+        message: 'Activities must match their category and have unique entry IDs and project IDs within the week.',
       },
     },
   },
@@ -94,6 +140,12 @@ export type TimesheetDoc = InferSchemaType<typeof timesheetSchema>;
 export const TimesheetModel = model('Timesheet', timesheetSchema);
 
 const hoursArray = { bsonType: 'array', minItems: 7, maxItems: 7, items: { bsonType: 'number', minimum: 0, maximum: 24 } };
+const manualProperties = {
+  name: { ...js.string, maxLength: NAME_MAX, pattern: '\\S' },
+  description: { ...js.string, maxLength: DESCRIPTION_MAX, pattern: '\\S' },
+  tasks: { bsonType: 'array', maxItems: 0 },
+};
+const projectMetadataAbsent = { not: { anyOf: ['name', 'trainingSource', 'lmsCourseId'].map((key) => ({ required: [key] })) } };
 export const timesheetValidator = jsonSchema(['organisationId', 'employeeId', 'weekStart', 'entries'], {
   organisationId: js.string,
   employeeId: js.string,
@@ -103,9 +155,14 @@ export const timesheetValidator = jsonSchema(['organisationId', 'employeeId', 'w
     bsonType: 'array',
     items: {
       bsonType: 'object',
-      required: ['projectId', 'hours', 'status'],
+      required: ['hours', 'status'],
       properties: {
+        activityKind: js.enum(ACTIVITY_KINDS),
+        entryId: { ...js.string, pattern: ENTRY_ID_PATTERN },
         projectId: js.string,
+        name: js.string,
+        trainingSource: js.enum(TRAINING_SOURCES),
+        lmsCourseId: { ...js.string, maxLength: NAME_MAX, pattern: '\\S' },
         hours: hoursArray,
         entryTypes: { bsonType: 'array', minItems: 7, maxItems: 7, items: js.enum(ENTRY_TYPES) },
         originalHours: hoursArray,
@@ -132,6 +189,24 @@ export const timesheetValidator = jsonSchema(['organisationId', 'employeeId', 'w
         reviewedAt: js.nullableDate,
         updatedAt: js.date,
       },
+      oneOf: [
+        { required: ['projectId'], allOf: [{ not: { required: ['activityKind'] } }, projectMetadataAbsent] },
+        { required: ['activityKind', 'entryId', 'projectId'], properties: { activityKind: js.enum(['project']) }, ...projectMetadataAbsent },
+        {
+          required: ['activityKind', 'entryId', 'name', 'description', 'trainingSource'],
+          properties: { ...manualProperties, activityKind: js.enum(['training']) },
+          not: { required: ['projectId'] },
+          anyOf: [
+            { properties: { trainingSource: js.enum(['company_lms']) } },
+            { not: { required: ['lmsCourseId'] } },
+          ],
+        },
+        {
+          required: ['activityKind', 'entryId', 'name', 'description'],
+          properties: { ...manualProperties, activityKind: js.enum(['event']) },
+          not: { anyOf: ['projectId', 'trainingSource', 'lmsCourseId'].map((key) => ({ required: [key] })) },
+        },
+      ],
     },
   },
 });
@@ -146,6 +221,9 @@ const timesheetEventSchema = new Schema(
     action: { type: String, required: true, enum: EVENT_ACTIONS },
     /** Set for per-project actions (approve / reject / return / modify); null for whole-timesheet actions. */
     projectId: { type: String, default: null, ref: 'Project' },
+    entryId: { type: String, match: ENTRY_ID },
+    activityKind: { type: String, enum: ACTIVITY_KINDS },
+    activityName: { type: String, trim: true, maxlength: NAME_MAX },
     comment: { type: String, default: null },
   },
   { collection: 'timesheet_events' },
@@ -160,5 +238,8 @@ export const timesheetEventValidator = jsonSchema(['timesheetId', 'at', 'actorId
   actorId: js.string,
   action: js.enum(EVENT_ACTIONS),
   projectId: js.nullableString,
+  entryId: { ...js.string, pattern: ENTRY_ID_PATTERN },
+  activityKind: js.enum(ACTIVITY_KINDS),
+  activityName: { ...js.string, maxLength: NAME_MAX },
   comment: js.nullableString,
 });

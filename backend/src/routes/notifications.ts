@@ -1,12 +1,17 @@
+import type { QueryFilter } from 'mongoose';
 import { Router } from 'express';
 import { currentUser, requireAuth } from '../auth.js';
 import { assertId, HttpError, uniqueViolation } from '../http.js';
+import { activitiesEnabled } from '../lib/activityRollout.js';
 import { Project } from '../models/project.js';
 import { TimesheetEvent, TimesheetModel, type TimesheetEventDoc } from '../models/timesheet.js';
 import { TimesheetNotificationRead } from '../models/timesheetNotificationRead.js';
 
 const reviewActions: Array<'approved' | 'rejected'> = ['approved', 'rejected'];
-const reviewEvents = { action: { $in: reviewActions }, projectId: { $type: 'string' as const } };
+const reviewEvents = (): QueryFilter<TimesheetEventDoc> => ({
+  action: { $in: reviewActions },
+  $or: [{ projectId: { $type: 'string' as const } }, ...(activitiesEnabled() ? [{ entryId: { $type: 'string' as const }, activityKind: { $in: ['training', 'event'] as const } }] : [])],
+});
 const historyActions: TimesheetEventDoc['action'][] = [...reviewActions, 'submitted', 'resubmitted', 'reopened', 'returned'];
 
 export const notificationsRouter = Router();
@@ -27,14 +32,15 @@ notificationsRouter.get('/', async (_req, res) => {
       seenBySheet.delete(event.timesheetId);
       return false;
     }
-    if (!event.projectId) return false;
+    const key = event.projectId ?? (activitiesEnabled() ? event.entryId : undefined);
+    if (!key) return false;
     const seen = seenBySheet.get(event.timesheetId) ?? new Set<string>();
     if (event.action === 'returned') {
-      seen.delete(event.projectId);
+      seen.delete(key);
       return false;
     }
-    if (seen.has(event.projectId)) return false;
-    seen.add(event.projectId);
+    if (seen.has(key)) return false;
+    seen.add(key);
     seenBySheet.set(event.timesheetId, seen);
     return true;
   }).reverse();
@@ -49,7 +55,7 @@ notificationsRouter.get('/', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json(events.map((event) => ({
     id: event._id,
-    projectName: names.get(event.projectId ?? '') ?? 'Project no longer available',
+    projectName: event.activityName ?? names.get(event.projectId ?? '') ?? 'Project no longer available',
     weekStart: weeks.get(event.timesheetId),
     status: event.action,
     at: event.at.toISOString(),
@@ -64,7 +70,7 @@ notificationsRouter.patch('/:id', async (req, res) => {
   const { read } = req.body ?? {};
   if (typeof read !== 'boolean') throw new HttpError(400, 'Provide a read status.');
   const owner = { organisationId, employeeId };
-  const event = await TimesheetEvent.findOne({ _id: id, ...reviewEvents }).select('timesheetId').lean();
+  const event = await TimesheetEvent.findOne({ _id: id, ...reviewEvents() }).select('timesheetId').lean<Pick<TimesheetEventDoc, 'timesheetId'>>();
   if (!event || !(await TimesheetModel.exists({ _id: event.timesheetId, ...owner }))) {
     throw new HttpError(404, 'Notification not found.');
   }

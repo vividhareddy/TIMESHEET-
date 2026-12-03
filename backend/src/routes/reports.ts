@@ -7,7 +7,8 @@ import { CASE_INSENSITIVE } from '../models/common.js';
 import { EmployeeModel } from '../models/employee.js';
 import { AllocationModel, Project } from '../models/project.js';
 import { OvertimeRequestModel } from '../models/requests.js';
-import { managedProjectIds, teamEmployeeIds } from '../scope.js';
+import { directReportIds, managedProjectIds, teamEmployeeIds } from '../scope.js';
+import { activitiesEnabled } from '../lib/activityRollout.js';
 import { readPolicy } from './organisation.js';
 import { addDays, currentWeekStart, startOfWeek, sum, todayISO } from '../lib/dates.js';
 import { allocationsForWeek, entryTotal, expectedWeekHours, overlapsWeek } from '../lib/workCalc.js';
@@ -15,8 +16,10 @@ import { allocationsForWeek, entryTotal, expectedWeekHours, overlapsWeek } from 
 type EntryStatus = 'draft' | 'pending' | 'approved' | 'rejected' | 'returned';
 
 function deriveTimesheetStatus(ts: Timesheet | undefined): string {
-  if (!ts || ts.entries.length === 0) return 'not_started';
-  const s = ts.entries.map((e) => e.status);
+  const statuses = [...(ts?.entries ?? []), ...(ts?.activities ?? [])].map((e) => e.status);
+  const submitted = ts?.activities?.length ? statuses.filter((value) => value !== 'draft') : [];
+  const s = submitted.length ? submitted : statuses;
+  if (!s.length) return 'not_started';
   if (s.every((x) => x === 'draft')) return 'draft';
   if (s.some((x) => x === 'returned')) return 'returned';
   if (s.some((x) => x === 'rejected')) return 'rejected';
@@ -64,11 +67,15 @@ reportsRouter.get('/dashboard/manager', requireRole('manager', 'admin'), async (
   const user = currentUser(res);
   const [projects, team] = await Promise.all([managedProjectIds(user), teamEmployeeIds(user)]);
   const ids = [...projects];
-  const [counts, pendingOvertime] = await Promise.all([
+  const directReports = activitiesEnabled() ? [...await directReportIds(user)] : [];
+  const [counts, pendingOvertime, activityCounts] = await Promise.all([
     countEntriesByStatus({ organisationId: user.organisationId }, { projectId: { $in: ids } }),
     OvertimeRequestModel.countDocuments({ organisationId: user.organisationId, projectId: { $in: ids }, status: 'pending' }),
+    directReports.length
+      ? countEntriesByStatus({ organisationId: user.organisationId, employeeId: { $in: directReports.filter((id) => id !== user.id) } }, { activityKind: { $in: ['training', 'event'] } })
+      : Promise.resolve(new Map<EntryStatus, number>()),
   ]);
-  const count = (...statuses: EntryStatus[]) => sum(statuses.map((s) => counts.get(s) ?? 0));
+  const count = (...statuses: EntryStatus[]) => sum(statuses.flatMap((s) => [counts.get(s) ?? 0, activityCounts.get(s) ?? 0]));
   res.json({
     assignedProjects: projects.size,
     teamMembers: team.size,
@@ -85,7 +92,7 @@ reportsRouter.get('/dashboard/associate', requireRole('associate'), async (_req,
   const org = user.organisationId;
   const W = currentWeekStart();
   const [timesheets, calendars, leaves, allocations, pending] = await Promise.all([
-    fetchTimesheets(org, { employeeIds: [user.id], weekStart: W }),
+    fetchTimesheets(org, { employeeIds: [user.id], weekStart: W, includeActivities: activitiesEnabled() }),
     loadCalendars(org),
     loadApprovedLeaves(org, W, addDays(W, 6)),
     loadAllocations(org, { from: W, to: addDays(W, 6), employeeIds: [user.id] }),
@@ -93,7 +100,7 @@ reportsRouter.get('/dashboard/associate', requireRole('associate'), async (_req,
   ]);
   const ts = timesheets[0];
   const expected = expectedWeekHours(user, calendars.get(user.calendarId), leaves, W);
-  const entered = ts ? sum(ts.entries.map(entryTotal)) : 0;
+  const entered = ts ? sum([...ts.entries, ...(ts.activities ?? [])].map(entryTotal)) : 0;
   res.json({
     assignedProjects: allocationsForWeek(allocations, user.id, W).length,
     weeklyTarget: user.weeklyCapacity,
@@ -134,7 +141,7 @@ reportsRouter.get('/hours', requireRole('admin', 'manager'), async (req, res) =>
   const [employees, calendars, timesheets, allAllocations, leaves, policy, otDocs] = await Promise.all([
     loadEmployees(org),
     loadCalendars(org),
-    fetchTimesheets(org, { from, to: weeks[weeks.length - 1]! }),
+    fetchTimesheets(org, { from, to: weeks[weeks.length - 1]!, includeActivities: activitiesEnabled() && !projectId }),
     loadAllocations(org, { from, to: lastDay }),
     loadApprovedLeaves(org, from, lastDay),
     readPolicy(org),
@@ -146,7 +153,11 @@ reportsRouter.get('/hours', requireRole('admin', 'manager'), async (req, res) =>
 
   const facts = timesheets
     .filter((t) => weekSet.has(t.weekStart))
-    .flatMap((t) => t.entries.filter((e) => e.status !== 'draft' && scope.has(e.projectId)).map((e) => ({ t, e, hours: entryTotal(e) })));
+    .flatMap((t) => {
+      const projectEntries = t.entries.filter((e) => scope.has(e.projectId));
+      const manual = user.systemRole === 'admin' || employees.get(t.employeeId)?.managerId === user.id ? t.activities ?? [] : [];
+      return [...projectEntries, ...manual].filter((e) => e.status !== 'draft').map((e) => ({ t, e, hours: entryTotal(e) }));
+    });
   const scopedAllocs = allocations.filter((a) => scope.has(a.projectId));
   const hoursOf = (list: typeof facts, status?: EntryStatus) => sum(list.filter((f) => !status || f.e.status === status).map((f) => f.hours));
   const nameOf = (id: string) => employees.get(id)?.name ?? '—';
@@ -162,7 +173,7 @@ reportsRouter.get('/hours', requireRole('admin', 'manager'), async (req, res) =>
         employeeId: emp.id,
         name: emp.name,
         designation: emp.designation,
-        projects: new Set(mine.map((f) => f.e.projectId)).size,
+        projects: new Set(mine.flatMap((f) => f.e.projectId ? [f.e.projectId] : [])).size,
         expected: sum(weeks.map((w) => expectedWeekHours(emp, calendars.get(emp.calendarId), leaves, w))),
         allocated: sum(weeks.map((w) => sum(scopedAllocs.filter((a) => a.employeeId === emp.id && overlapsWeek(a, w)).map((a) => a.weeklyHours)))),
         actual: hoursOf(mine),

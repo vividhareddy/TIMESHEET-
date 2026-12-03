@@ -6,8 +6,9 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { checkDatabaseConnection, checkDatabaseWrite, connectMongo, describeMongoError, disconnectMongo, getDbIdentity, isDbUnavailable, isMongoConnected } from './mongo.js';
+import { markActivitySchemaVerified } from './lib/activityRollout.js';
 import { HttpError } from './http.js';
-import { ensureMongoSchema } from './mongoSchema.js';
+import { ensureMongoSchema, verifyActivityValidators } from './mongoSchema.js';
 import { authRouter } from './routes/auth.js';
 import { allocationsRouter } from './routes/allocations.js';
 import { timesheetsRouter, approvalsRouter } from './routes/timesheets.js';
@@ -136,9 +137,15 @@ export async function startDatabase(throwOnFailure = false): Promise<void> {
       else if (!(await checkDatabaseConnection())) throw new Error('not connected');
     }
     if (!schemaReady) {
-      await ensureMongoSchema();
+      if (process.env.TIMESHEET_VERIFY_SCHEMA_ONLY === '1') {
+        await verifyActivityValidators();
+        console.log('[db] Timesheet validators verified without schema changes.');
+      } else {
+        await ensureMongoSchema();
+        console.log('[db] Collections, validators and indexes are ready.');
+      }
+      markActivitySchemaVerified();
       schemaReady = true;
-      console.log('[db] Collections, validators and indexes are ready.');
     }
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = undefined;

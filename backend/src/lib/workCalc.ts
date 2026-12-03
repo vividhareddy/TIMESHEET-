@@ -104,9 +104,9 @@ export function allocationsForWeek<A extends AllocationLike>(allocations: A[], e
 
 export const overlapsWeek = (a: { startDate: string; endDate: string }, weekStart: string) => rangesOverlap(a.startDate, a.endDate, weekStart, addDays(weekStart, 6));
 
-export const entryTotal = (e: EntryLike): number => sum(e.hours);
+export const entryTotal = (e: Pick<EntryLike, 'hours'>): number => sum(e.hours);
 
-export const dailyTotals = (entries: EntryLike[]): number[] => Array.from({ length: 7 }, (_, i) => sum(entries.map((e) => e.hours[i] ?? 0)));
+export const dailyTotals = (entries: Pick<EntryLike, 'hours'>[]): number[] => Array.from({ length: 7 }, (_, i) => sum(entries.map((e) => e.hours[i] ?? 0)));
 
 export interface OvertimeBreakdown {
   total: number;

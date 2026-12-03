@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import mongoose, { type Model } from 'mongoose';
 import { Organisation, Department, WorkLocation, SystemFlag, organisationValidator, departmentValidator, workLocationValidator } from './models/organisation.js';
 import { Calendar, Holiday, calendarValidator, holidayValidator } from './models/calendar.js';
@@ -57,5 +58,24 @@ export async function ensureMongoSchema(): Promise<void> {
       await db.command({ collMod: name, validator, validationLevel: 'strict', validationAction: 'error' });
     }
     await model.createIndexes();
+  }
+}
+
+/** In externally managed deployments, confirm the activity validators without issuing DDL. */
+export async function verifyActivityValidators(): Promise<void> {
+  const db = mongoose.connection.db;
+  if (!db) throw new Error('Not connected to MongoDB.');
+  const validators = [
+    [TimesheetModel.collection.collectionName, timesheetValidator],
+    [TimesheetEvent.collection.collectionName, timesheetEventValidator],
+  ] as const;
+  for (const [name, expected] of validators) {
+    const collection = await db.listCollections({ name }).next();
+    const options = collection && 'options' in collection ? collection.options : undefined;
+    if (!isDeepStrictEqual(options?.validator, expected)
+      || (options?.validationLevel ?? 'strict') !== 'strict'
+      || (options?.validationAction ?? 'error') !== 'error') {
+      throw new Error(`The required validator is not active on ${name}.`);
+    }
   }
 }
