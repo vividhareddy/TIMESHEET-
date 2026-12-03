@@ -1,4 +1,4 @@
-import type { Allocation, ISODate, TimesheetEntry, WorkCalendar } from '@/types';
+import type { Allocation, ISODate, ManualActivityEntry, TimesheetEntry, WorkCalendar } from '@/types';
 import { DAY_SHORT, formatShort, weekDates } from '@/utils/date';
 import { cn, formatHours, sum } from '@/utils/format';
 import { dailyTotals, ENTRY_TYPE_LABEL, entryTotal, findHoliday } from '@/utils/timesheet';
@@ -7,7 +7,7 @@ import { StatusBadge } from '@/components/common/Badge';
 import { ProjectDot } from '@/components/common/Misc';
 
 interface HoursTableProps {
-  entries: TimesheetEntry[];
+  entries: (TimesheetEntry | ManualActivityEntry)[];
   weekStart: ISODate;
   calendar?: WorkCalendar;
   allocations?: Allocation[];
@@ -29,7 +29,7 @@ export function HoursTable({ entries, weekStart, calendar, allocations = [], sho
       <table className="w-full text-sm">
         <thead className="bg-slate-50 text-xs text-slate-500">
           <tr>
-            <th className="px-3 py-2 text-left font-semibold">Project</th>
+            <th className="px-3 py-2 text-left font-semibold">{entries.some((e) => e.projectId === undefined) ? 'Activity' : 'Project'}</th>
             {dayIdx.map((i) => {
               const hol = findHoliday(calendar, dates[i]);
               return (
@@ -46,13 +46,14 @@ export function HoursTable({ entries, weekStart, calendar, allocations = [], sho
         </thead>
         <tbody className="divide-y divide-slate-100">
           {entries.map((e) => {
-            const p = project(e.projectId);
+            const p = e.projectId !== undefined ? project(e.projectId) : undefined;
+            const manual = e.projectId === undefined ? e : undefined;
             const alloc = allocations.find((a) => a.projectId === e.projectId);
             return (
-              <tr key={e.projectId}>
+              <tr key={e.projectId ?? manual?.entryId}>
                 <td className="px-3 py-2">
                   <span className="flex items-center gap-2 font-medium text-slate-800">
-                    <ProjectDot color={p?.color ?? '#94a3b8'} /> {p?.name ?? e.projectId}
+                    <ProjectDot color={p?.color ?? (manual?.activityKind === 'training' ? '#0d9488' : manual ? '#9333ea' : '#94a3b8')} /> {manual?.name ?? p?.name ?? e.projectId}
                   </span>
                 </td>
                 {dayIdx.map((i) => {

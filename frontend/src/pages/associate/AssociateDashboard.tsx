@@ -6,7 +6,7 @@ import { useNotifications } from '@/hooks/useNotifications';
 import { NotificationRow } from '@/components/common/NotificationRow';
 import { currentWeekStart, formatDate, formatWeekRange, todayISO, weeksBack } from '@/utils/date';
 import { cn, formatHours, percent } from '@/utils/format';
-import { allocationsForWeek, entryTotal, timesheetTotal } from '@/utils/timesheet';
+import { allocationsForWeek, entryTotal, timesheetEntries, timesheetTotal } from '@/utils/timesheet';
 import { Alert, PageHeader, ProgressBar, ProjectDot } from '@/components/common/Misc';
 import { SummaryStats } from '@/components/common/SummaryStats';
 import { useApiQuery } from '@/hooks/useApiQuery';
@@ -30,7 +30,7 @@ export function AssociateDashboard() {
   // target, so only project identity is used here, never `weeklyHours`.
   const allocs = allocationsForWeek(allocations, user.id, W);
   const ts = timesheets.find((t) => t.employeeId === user.id && t.weekStart === W);
-  const pendingWeeks = timesheets.filter((t) => t.employeeId === user.id && t.entries.some((e) => e.status === 'pending'));
+  const pendingWeeks = timesheets.filter((t) => t.employeeId === user.id && timesheetEntries(t).some((e) => e.status === 'pending'));
 
   const trend = weeksBack(6, W)
     .reverse()
@@ -132,13 +132,13 @@ export function AssociateDashboard() {
           <CardHeader title="Pending approvals" actions={<Link to="/associate/submissions" className="inline-flex items-center gap-1 text-xs font-medium text-brand-600">All submissions <ArrowRight className="h-3 w-3" /></Link>} />
           <ul className="divide-y divide-slate-100">
             {pendingWeeks.flatMap((t) =>
-              t.entries
+              timesheetEntries(t)
                 .filter((e) => e.status === 'pending')
                 .map((e) => (
-                  <li key={`${t.id}-${e.projectId}`} className="flex items-center justify-between gap-2 px-5 py-3 text-sm">
+                  <li key={`${t.id}-${e.projectId ?? e.entryId}`} className="flex items-center justify-between gap-2 px-5 py-3 text-sm">
                     <span className="min-w-0">
-                      <span className="flex items-center gap-2 font-medium text-slate-800"><ProjectDot color={project(e.projectId)?.color ?? '#94a3b8'} />{project(e.projectId)?.name} · {formatHours(entryTotal(e))}</span>
-                      <span className="text-xs text-slate-500">{formatWeekRange(t.weekStart)} · with {employeeName(project(e.projectId)?.managerId)}</span>
+                      <span className="flex items-center gap-2 font-medium text-slate-800"><ProjectDot color={(e.projectId !== undefined ? project(e.projectId)?.color : e.activityKind === 'training' ? '#0d9488' : '#9333ea') ?? '#94a3b8'} />{e.projectId !== undefined ? project(e.projectId)?.name : e.name} · {formatHours(entryTotal(e))}</span>
+                      <span className="text-xs text-slate-500">{formatWeekRange(t.weekStart)} · with {e.projectId !== undefined ? employeeName(project(e.projectId)?.managerId) : user.managerId ? employeeName(user.managerId) : 'an administrator'}</span>
                     </span>
                     <StatusBadge status="pending" />
                   </li>

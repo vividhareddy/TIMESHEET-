@@ -457,6 +457,47 @@ html[data-theme='dark'] .bg-slate-900\/60 { background-color: rgb(0 0 0 / 0.65);
 /* Solid buttons keep a dark hover under white text. */
 html[data-theme='dark'] .hover\:bg-emerald-700:hover { background-color: #047857; }
 
+/* Timesheet category surfaces and their controls use the same hue in dark mode. */
+html[data-theme='dark'] .timesheet-category-heading[data-activity-kind='project'] {
+  --category-surface: #17283e;
+  --category-foreground: #bfdbfe;
+  --category-control: #233a55;
+}
+html[data-theme='dark'] .timesheet-category-heading[data-activity-kind='training'] {
+  --category-surface: #142f32;
+  --category-foreground: #a7f3e8;
+  --category-control: #214247;
+  --category-hover: #2b5358;
+  --category-border: #659d9a;
+}
+html[data-theme='dark'] .timesheet-category-heading[data-activity-kind='event'] {
+  --category-surface: #2b2140;
+  --category-foreground: #e9d5ff;
+  --category-control: #3c2e55;
+  --category-hover: #503c6c;
+  --category-border: #a08abd;
+}
+html[data-theme='dark'] .timesheet-category-heading {
+  background-color: var(--category-surface);
+  color: var(--category-foreground);
+}
+html[data-theme='dark'] .timesheet-category-heading .timesheet-category-hours,
+html[data-theme='dark'] .timesheet-category-heading .timesheet-category-add {
+  background-color: var(--category-control);
+  color: var(--category-foreground);
+}
+html[data-theme='dark'] .timesheet-category-heading .timesheet-category-add {
+  border-color: var(--category-border);
+}
+html[data-theme='dark'] .timesheet-category-heading .timesheet-category-add:hover:not(:disabled) {
+  background-color: var(--category-hover);
+  border-color: var(--category-border);
+}
+html[data-theme='dark'] .timesheet-category-heading .timesheet-category-add:focus-visible {
+  outline: 2px solid var(--category-foreground);
+  outline-offset: 2px;
+}
+
 html[data-theme='dark'] body { background-color: rgb(var(--c-slate-50)); }
 
 /* Panels that are navy in both themes (sidebar, assistant header, sign-in brand copy) keep the light-theme greys. */

@@ -119,12 +119,22 @@ export type HistoryAction =
   | 'modified'
   | 'reopened';
 
+export type ManualActivityKind = 'training' | 'event';
+export type TrainingSource = 'company_lms' | 'other_required';
+export type ManualActivityEntry = Omit<TimesheetEntry, 'projectId'> & { entryId: string; name: string; projectId?: never } & (
+  | { activityKind: 'training'; trainingSource: TrainingSource }
+  | { activityKind: 'event'; trainingSource?: never }
+);
+
 export interface ApprovalEvent {
   id: string;
   at: string; // ISO datetime
   actorId: string;
   action: HistoryAction;
   projectId?: string;
+  entryId?: string;
+  activityKind?: ManualActivityKind;
+  activityName?: string;
   comment?: string;
 }
 
@@ -133,6 +143,7 @@ export interface Timesheet {
   employeeId: string;
   weekStart: ISODate; // Monday
   entries: TimesheetEntry[];
+  activities?: ManualActivityEntry[];
   submittedAt?: string;
   updatedAt: string;
   history: ApprovalEvent[];

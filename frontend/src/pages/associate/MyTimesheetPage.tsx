@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Activity, CalendarClock, CheckCircle2, Clock, Copy, Hourglass, Info, Lock, RotateCcw, Save, Send, Target, Undo2, XCircle } from 'lucide-react';
+import { Activity, CalendarClock, CheckCircle2, Clock, Copy, Hourglass, Info, Lock, RotateCcw, Save, Send, Target, Undo2 } from 'lucide-react';
 import type { ISODate, TimesheetEntry } from '@/types';
 import { useAppData } from '@/context/AppDataContext';
 import { useToast } from '@/context/ToastContext';
@@ -26,7 +26,14 @@ import { Select, Toggle } from '@/components/forms/FormControls';
 import { TimesheetGrid } from '@/components/timesheet/TimesheetGrid';
 import { WeekNavigator } from '@/components/timesheet/WeekNavigator';
 import { ApprovalHistory } from '@/components/timesheet/ApprovalHistory';
+import { Modal } from '@/components/common/Modal';
+import { API_MODE } from '@/services/config';
+import { timesheetService, type ActivityTimesheet, type ManualActivityEntry, type ManualActivityKind, type TrainingSource } from '@/services/timesheetService';
+import { activityKinds, activityStyles, CategoryLegend, type ActivityHours } from '@/components/timesheet/ActivityCategories';
+import { TimesheetCorrectionAlert } from '@/components/timesheet/TimesheetCorrectionAlert';
 import { WeeklyProgressSummary } from '@/components/timesheet/WeeklyProgressSummary';
+
+const emptyActivities: ManualActivityEntry[] = [];
 
 function sameEntries(a: TimesheetEntry[], b: TimesheetEntry[]) {
   return (
@@ -37,7 +44,7 @@ function sameEntries(a: TimesheetEntry[], b: TimesheetEntry[]) {
 
 export function MyTimesheetPage() {
   const user = useCurrentUser();
-  const { timesheets, allocations, leaves, projects, settings, policy, saveTimesheet } = useAppData();
+  const { timesheets, allocations, leaves, projects, settings, policy, saveTimesheet, refresh } = useAppData();
   const { calendarOf, project, projectName } = useLookups();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
@@ -60,6 +67,11 @@ export function MyTimesheetPage() {
   }, [timesheet, weekAllocs]);
 
   const [entries, setEntries] = useState<TimesheetEntry[]>(baseline);
+  const [activityAccess, setActivityAccess] = useState(false);
+  const [activityWeek, setActivityWeek] = useState<{ week: string; sheet?: ActivityTimesheet; baseline: ManualActivityEntry[]; entries: ManualActivityEntry[] }>();
+  const [editor, setEditor] = useState<{ kind: ManualActivityKind; entryId?: string; name: string; description: string; source: TrainingSource }>();
+  const currentActivityWeek = activityWeek?.week === weekStart ? activityWeek : undefined;
+  const manual = currentActivityWeek?.entries ?? emptyActivities;
   const [invalid, setInvalid] = useState<Set<string>>(new Set());
   const [showWeekendToggle, setShowWeekend] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -73,13 +85,68 @@ export function MyTimesheetPage() {
     setOtProjectChoice({});
   }, [baseline]);
 
-  const status = deriveTimesheetStatus(timesheet);
-  const dirty = !sameEntries(entries, baseline);
-  const totals = dailyTotals(entries);
+  useEffect(() => {
+    if (API_MODE !== 'api') return;
+    let active = true;
+    timesheetService.activityAccess().then(({ enabled }) => {
+      if (active) setActivityAccess(enabled === true);
+    }).catch(() => {
+      if (active) setActivityAccess(false);
+    });
+    return () => { active = false; };
+  }, [user.id]);
+
+  useEffect(() => {
+    setEditor(undefined);
+    if (!activityAccess) return;
+    let cancelled = false;
+    timesheetService.activityList(weekStart).then(([sheet]) => {
+      const rows = sheet?.entries.filter((entry): entry is ManualActivityEntry => entry.activityKind === 'training' || entry.activityKind === 'event') ?? [];
+      if (!cancelled) setActivityWeek({ week: weekStart, sheet, baseline: rows, entries: rows });
+    }).catch(() => {
+      if (!cancelled) setActivityWeek(undefined);
+    });
+    return () => { cancelled = true; };
+  }, [activityAccess, weekStart]);
+
+  const changeManual = (update: (current: ManualActivityEntry[]) => ManualActivityEntry[]) => {
+    setActivityWeek((current) => current?.week === weekStart ? { ...current, entries: update(current.entries) } : current);
+  };
+  const updateManual = (row: ManualActivityEntry) => changeManual((current) => current.map((entry) => entry.entryId === row.entryId ? row : entry));
+  const combined = [...entries, ...manual];
+  const savedSheet = currentActivityWeek?.sheet ?? timesheet;
+  const status = deriveTimesheetStatus(savedSheet);
+  const submittedStatuses = (currentActivityWeek?.sheet?.entries ?? [])
+    .filter((entry) => entry.status !== 'draft');
+  const approvedActivityLock = submittedStatuses.length > 0 && submittedStatuses.every((entry) => entry.status === 'approved');
+  const dirty = !sameEntries(entries, baseline) || (currentActivityWeek !== undefined && JSON.stringify(manual) !== JSON.stringify(currentActivityWeek.baseline));
+  const totals = dailyTotals(combined);
+  const categories: ActivityHours | undefined = activityAccess ? {
+    project: sum(entries.map((entry) => sum(entry.hours))),
+    training: sum(manual.filter((entry) => entry.activityKind === 'training').map((entry) => sum(entry.hours))),
+    event: sum(manual.filter((entry) => entry.activityKind === 'event').map((entry) => sum(entry.hours))),
+  } : undefined;
   const total = sum(totals);
   const editable = entries.filter((e) => !isEntryLocked(e.status));
-  const allLocked = entries.length > 0 && editable.length === 0;
+  const allLocked = combined.length > 0 && combined.every((entry) => isEntryLocked(entry.status) || (approvedActivityLock && entry.projectId === undefined));
   const isFuture = weekStart > currentWeekStart();
+  const weekReadOnly = !!busy || (activityAccess && (!currentActivityWeek || isFuture || weekStart < addDays(currentWeekStart(), -14)));
+  const activityReadOnly = weekReadOnly || approvedActivityLock;
+  const saveActivity = () => {
+    if (!editor || activityReadOnly) return;
+    const { kind, entryId, source } = editor;
+    const name = editor.name.trim();
+    const description = editor.description.trim();
+    if (!name || !description) return;
+    const prior = manual.find((entry) => entry.entryId === entryId);
+    const fields = prior ?? { entryId: crypto.randomUUID(), hours: Array(7).fill(0), entryTypes: Array(7).fill('regular'), tasks: [], status: 'draft' as const };
+    const row: ManualActivityEntry = kind === 'training'
+      ? { ...fields, activityKind: kind, trainingSource: source, name, description }
+      : { ...fields, activityKind: kind, trainingSource: undefined, name, description };
+    if (prior) updateManual(row);
+    else changeManual((current) => [...current, row]);
+    setEditor(undefined);
+  };
   const acceptingProjectIds = useMemo(() => new Set(projects.filter((p) => p.overtimeAccepted).map((p) => p.id)), [projects]);
   const overtime = computeOvertime(entries, weekStart, calendar, policy, otProjectChoice, acceptingProjectIds);
   /** Days whose overtime could come from more than one project accepting it — these get a picker. A
@@ -91,15 +158,17 @@ export function MyTimesheetPage() {
         .filter((d) => d.hours > 0 && d.candidates.length > 1),
     [overtime.byDay, entries, acceptingProjectIds],
   );
-  const hasWeekendHours = entries.some((e) => (e.hours[5] ?? 0) + (e.hours[6] ?? 0) > 0);
+  const hasWeekendHours = combined.some((e) => (e.hours[5] ?? 0) + (e.hours[6] ?? 0) > 0);
   const showWeekend = showWeekendToggle || hasWeekendHours;
   const halfDay = halfDayHours(user, calendar);
-  const flagged = entries.filter((e) => e.managerComment && (e.status === 'returned' || e.status === 'rejected'));
+  const savedEntries = [...(savedSheet?.entries ?? []), ...(savedSheet?.activities ?? [])];
+  const hasRejection = savedEntries.some((entry) => entry.status === 'rejected');
+  const returnedWithComments = combined.filter((entry) => entry.status === 'returned' && entry.managerComment);
   const previous = timesheets.find((t) => t.employeeId === user.id && t.weekStart === addDays(weekStart, -7));
 
   const validate = (): boolean => {
     if (total <= 0) {
-      toast.warning('No hours entered', 'Enter your project hours before submitting.');
+      toast.warning('No hours entered', activityAccess ? 'Enter your working hours before submitting.' : 'Enter your project hours before submitting.');
       return false;
     }
     if (totals.some((t) => t > 24)) {
@@ -129,13 +198,23 @@ export function MyTimesheetPage() {
   };
 
   const persist = async (submit: boolean) => {
+    if (activityAccess && !currentActivityWeek) return;
     setBusy(submit ? 'submit' : 'save');
     try {
-      await saveTimesheet(weekStart, entries, submit, submit ? otProjectChoice : undefined);
+      if (currentActivityWeek) {
+        const sheet = await timesheetService.saveActivities({
+          activities: true, weekStart, entries: approvedActivityLock ? entries : combined,
+          removedEntryIds: approvedActivityLock ? [] : currentActivityWeek.baseline.filter((entry) => !manual.some((row) => row.entryId === entry.entryId)).map((entry) => entry.entryId),
+          overtimeProjectChoice: submit ? otProjectChoice : undefined,
+        }, submit);
+        const rows = sheet.entries.filter((entry): entry is ManualActivityEntry => entry.activityKind === 'training' || entry.activityKind === 'event');
+        setActivityWeek((current) => current?.week === weekStart ? { week: weekStart, sheet, baseline: rows, entries: rows } : current);
+        await refresh('timesheets', ...(submit ? ['overtime'] as const : []));
+      } else await saveTimesheet(weekStart, entries, submit, submit ? otProjectChoice : undefined);
       setConfirm(false);
       toast.success(
         submit ? 'Timesheet submitted' : 'Draft saved',
-        submit ? 'Each project manager has been notified to review their entries.' : `Week of ${formatWeekRange(weekStart)}.`,
+        submit ? (currentActivityWeek ? 'Your activities are awaiting review.' : 'Each project manager has been notified to review their entries.') : `Week of ${formatWeekRange(weekStart)}.`,
       );
     } catch (err) {
       toast.error('Could not save timesheet', err instanceof Error ? err.message : undefined);
@@ -171,18 +250,29 @@ export function MyTimesheetPage() {
     <div>
       <PageHeader
         title="My Timesheet"
-        description="Record actual hours worked on each allocated project. Use 0.5-hour increments, and log tasks to describe the work."
+        description={activityAccess ? 'Record hours for assigned projects, training, and company events.' : 'Record actual hours worked on each allocated project. Use 0.5-hour increments, and log tasks to describe the work.'}
         actions={<WeekNavigator weekStart={weekStart} onChange={setWeek} />}
       />
 
       {/* Status banner */}
       <div className="mb-5 space-y-3">
-        {(status === 'returned' || status === 'rejected') && (
-          <Alert tone={status === 'returned' ? 'violet' : 'danger'} icon={status === 'returned' ? Undo2 : XCircle} title={status === 'returned' ? 'Returned for correction' : 'Entries rejected'}>
+        {approvedActivityLock && (
+          <Alert tone="info" icon={Lock} title="Approved timesheet locked">
+            Training and Events are locked until an administrator reopens this week.
+          </Alert>
+        )}
+        {activityAccess && !currentActivityWeek && (
+          <Alert tone="info" icon={Info} title="Loading work activities">
+            If the activities do not load, refresh the page before editing this week.
+          </Alert>
+        )}
+        {hasRejection && <TimesheetCorrectionAlert key={weekStart} entries={savedEntries} projectName={projectName} />}
+        {!hasRejection && status === 'returned' && (
+          <Alert tone="violet" icon={Undo2} title="Returned for correction">
             <ul className="mt-1 space-y-1">
-              {flagged.map((e) => (
-                <li key={e.projectId}>
-                  <span className="font-medium">{projectName(e.projectId)}:</span> {e.managerComment}
+              {returnedWithComments.map((e) => (
+                <li key={e.projectId ?? e.entryId}>
+                  <span className="font-medium">{e.projectId !== undefined ? projectName(e.projectId) : e.name}:</span> {e.managerComment}
                 </li>
               ))}
             </ul>
@@ -191,12 +281,12 @@ export function MyTimesheetPage() {
         )}
         {(status === 'submitted' || status === 'partially_approved') && (
           <Alert tone="info" icon={Lock} title={status === 'submitted' ? 'Submitted — awaiting approval' : 'Partially approved'}>
-            Submitted on {timesheet?.submittedAt ? formatDateTime(timesheet.submittedAt) : '—'}. Entries are locked until they are approved, returned or reopened.
+            Submitted on {savedSheet?.submittedAt ? formatDateTime(savedSheet.submittedAt) : '—'}. Entries are locked until they are approved, returned or reopened.
           </Alert>
         )}
         {status === 'approved' && (
           <Alert tone="success" icon={CheckCircle2} title="Timesheet approved">
-            All project entries for this week have been approved.
+            {activityAccess ? 'All work activities for this week have been approved.' : 'All project entries for this week have been approved.'}
           </Alert>
         )}
         {!calendar && (
@@ -206,7 +296,7 @@ export function MyTimesheetPage() {
         )}
         {weekAllocs.length === 0 && (
           <Alert tone="warning" icon={Info} title="No project allocations for this week">
-            You have no active allocations between {formatWeekRange(weekStart)}. Contact your resource manager if this is incorrect.
+            You have no active allocations between {formatWeekRange(weekStart)}. {activityAccess ? 'You can still log Training and Events.' : 'Contact your resource manager if this is incorrect.'}
           </Alert>
         )}
       </div>
@@ -233,7 +323,14 @@ export function MyTimesheetPage() {
             {formatHours(total)} of {formatHours(expected)} expected · <span className="font-semibold text-slate-700">{expected > 0 ? percent(total, expected) : 0}%</span>
           </span>
         </div>
-        <ProgressBar value={total} max={Math.max(expected, 1)} tone={total >= expected && expected > 0 ? 'green' : total > expected ? 'amber' : 'blue'} />
+        {categories ? (
+          <>
+            <div className="flex h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+              {activityKinds.map((kind) => <div key={kind} className={activityStyles[kind].fill} style={{ width: `${categories[kind] / Math.max(total, expected, 1) * 100}%` }} />)}
+            </div>
+            <CategoryLegend hours={categories} className="mt-2.5" />
+          </>
+        ) : <ProgressBar value={total} max={Math.max(expected, 1)} tone={total >= expected && expected > 0 ? 'green' : total > expected ? 'amber' : 'blue'} />}
       </div>
 
       <Card>
@@ -251,10 +348,19 @@ export function MyTimesheetPage() {
             </div>
           }
         />
-        {entries.length > 0 ? (
+        {entries.length > 0 || activityAccess ? (
           <TimesheetGrid
             entries={entries}
             onChange={setEntries}
+            activitiesReadOnly={activityReadOnly}
+            activities={categories ? {
+              hours: categories,
+              entries: manual,
+              onAdd: (kind) => setEditor({ kind, source: 'company_lms', name: '', description: '' }),
+              onEdit: (entry) => setEditor({ kind: entry.activityKind, entryId: entry.entryId, source: entry.trainingSource ?? 'company_lms', name: entry.name, description: entry.description }),
+              onChange: updateManual,
+              onRemove: (id) => changeManual((current) => current.filter((entry) => entry.entryId !== id)),
+            } : undefined}
             days={days}
             showWeekend={showWeekend}
             allowWeekendEntry={settings.allowWeekendEntry}
@@ -314,38 +420,65 @@ export function MyTimesheetPage() {
               </span>
             ) : dirty ? (
               <span className="font-medium text-amber-700">You have unsaved changes.</span>
-            ) : timesheet ? (
-              `Last updated ${formatDateTime(timesheet.updatedAt)}`
+            ) : savedSheet ? (
+              `Last updated ${formatDateTime(savedSheet.updatedAt)}`
             ) : (
               'Not saved yet.'
             )}
-            {isFuture && ' · Future weeks can be saved as draft only.'}
+            {isFuture && !activityAccess && ' · Future weeks can be saved as draft only.'}
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button variant="ghost" icon={RotateCcw} onClick={() => setEntries(baseline)} disabled={!dirty || !!busy}>
+            <Button variant="ghost" icon={RotateCcw} onClick={() => { setEntries(baseline); changeManual(() => currentActivityWeek?.baseline ?? []); }} disabled={!dirty || !!busy}>
               Discard changes
             </Button>
-            <Button variant="secondary" icon={Save} onClick={() => persist(false)} loading={busy === 'save'} disabled={allLocked || !!busy || entries.length === 0}>
+            <Button variant="secondary" icon={Save} onClick={() => persist(false)} loading={busy === 'save'} disabled={(activityAccess && !currentActivityWeek) || !!busy || (currentActivityWeek ? weekReadOnly || ((approvedActivityLock || !dirty) && (allLocked || combined.length === 0)) : allLocked || entries.length === 0)}>
               Save Draft
             </Button>
-            <Button icon={Send} onClick={() => validate() && setConfirm(true)} disabled={allLocked || isFuture || !!busy || entries.length === 0}>
+            <Button icon={Send} onClick={() => validate() && setConfirm(true)} disabled={(activityAccess && !currentActivityWeek) || allLocked || isFuture || !!busy || (currentActivityWeek && weekReadOnly) || combined.length === 0}>
               {status === 'returned' || status === 'rejected' ? 'Resubmit' : 'Submit Timesheet'}
             </Button>
           </div>
         </div>
       </Card>
 
-      {entries.length > 0 && <WeeklyProgressSummary entries={entries} />}
+      {(entries.length > 0 || categories) && <WeeklyProgressSummary entries={entries} categories={categories} />}
 
-      {timesheet && timesheet.history.length > 0 && (
+      {savedSheet && savedSheet.history.length > 0 && (
         <Card className="mt-5">
           <CardHeader title="Approval history & comments" description="Every submission, review and change made to this week's timesheet." />
           <CardBody>
-            <ApprovalHistory events={timesheet.history} />
+            <ApprovalHistory events={savedSheet.history} />
           </CardBody>
         </Card>
       )}
 
+      {editor && (
+        <Modal open title={`${editor.entryId ? 'Edit' : 'Add'} ${editor.kind}`} size="sm" onClose={() => setEditor(undefined)}>
+          <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); saveActivity(); }}>
+            {editor.kind === 'training' && (
+              <label className="block text-sm font-medium">
+                Training source
+                <select className="mt-1 w-full rounded-md border border-slate-300 p-2" value={editor.source} onChange={(event) => setEditor({ ...editor, source: event.target.value as TrainingSource })}>
+                  <option value="company_lms">Company LMS</option>
+                  <option value="other_required">Other Required Training</option>
+                </select>
+              </label>
+            )}
+            <label className="block text-sm font-medium">
+              {editor.kind === 'training' ? 'Training name' : 'Event name'}
+              <input className="mt-1 w-full rounded-md border border-slate-300 p-2" required maxLength={200} value={editor.name} onChange={(event) => setEditor({ ...editor, name: event.target.value })} />
+            </label>
+            <label className="block text-sm font-medium">
+              Description
+              <textarea className="mt-1 w-full rounded-md border border-slate-300 p-2" required maxLength={2000} value={editor.description} onChange={(event) => setEditor({ ...editor, description: event.target.value })} />
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => setEditor(undefined)}>Cancel</Button>
+              <Button type="submit" disabled={activityReadOnly || !editor.name.trim() || !editor.description.trim()}>{editor.entryId ? 'Save changes' : `Add ${editor.kind}`}</Button>
+            </div>
+          </form>
+        </Modal>
+      )}
       <ConfirmDialog
         open={confirm}
         title="Submit timesheet?"
@@ -357,7 +490,8 @@ export function MyTimesheetPage() {
           <div className="space-y-3">
             <p>
               You are submitting <span className="font-semibold text-slate-800">{formatHours(total)}</span> for the week of {formatWeekRange(weekStart)} across{' '}
-              {editable.filter((e) => sum(e.hours) > 0).length} project(s). Each project's hours go to its project manager for approval.
+              {currentActivityWeek ? `${combined.filter((entry) => sum(entry.hours) > 0).length} work activities.`
+                : `${editable.filter((e) => sum(e.hours) > 0).length} project(s). Each project's hours go to its project manager for approval.`}
             </p>
             {overtime.total > 0 && <Alert tone="warning">{formatHours(overtime.total)} will be flagged as additional (overtime) hours.</Alert>}
             <p className="text-xs text-slate-500">Submitted entries are locked until they are approved, returned or reopened.</p>

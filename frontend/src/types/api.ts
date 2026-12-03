@@ -141,6 +141,9 @@ export interface ApprovalItem {
   employee: Pick<Employee, 'id' | 'name' | 'designation' | 'weeklyCapacity' | 'calendarId'>;
   project: Pick<Project, 'id' | 'name' | 'color'>;
   entry: TimesheetEntry;
+  activity?: import('./index').ManualActivityEntry;
+  categoryHours?: Record<'project' | 'training' | 'event', number>;
+  weekStatus?: import('./index').TimesheetStatus;
   total: number;
   allocation: Allocation | null;
   /** All projects on the same weekly timesheet. */
@@ -151,10 +154,10 @@ export interface ApprovalItem {
   history: ApprovalEvent[];
 }
 
-export interface ApprovalItemRef {
-  timesheetId: string;
-  projectId: string;
-}
+export type ApprovalItemRef = { timesheetId: string } & (
+  | { projectId: string; entryId?: never }
+  | { entryId: string; projectId?: never }
+);
 
 export interface ReviewRequest {
   items: ApprovalItemRef[];
@@ -166,7 +169,9 @@ export interface ReviewResponse {
   updated: number;
 }
 
-export interface ModifyHoursRequest extends ApprovalItemRef {
+export interface ModifyHoursRequest {
+  timesheetId: string;
+  projectId: string;
   hours: number[];
   reason: string;
 }

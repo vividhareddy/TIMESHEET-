@@ -73,7 +73,7 @@ export function AdminDashboard() {
           { label: 'Total employees', icon: Users, to: '/admin/employees', value: (s) => s.activeEmployees, hint: (s) => `${s.inactiveEmployees} inactive` },
           { label: 'Active projects', icon: FolderKanban, tone: 'green', to: '/admin/projects', value: (s) => s.activeProjects, hint: (s) => `${s.totalProjects} total` },
           { label: 'Active allocations', icon: Network, tone: 'violet', to: '/admin/allocations', value: (s) => s.activeAllocations, hint: (s) => `${s.allocatedPeople} people allocated` },
-          { label: 'Pending approvals', icon: ClipboardCheck, tone: 'amber', to: '/admin/approvals', value: (s) => s.pendingApprovals, hint: () => 'Entries awaiting PMs' },
+          { label: 'Pending approvals', icon: ClipboardCheck, tone: 'amber', to: '/admin/approvals', value: (s) => s.pendingApprovals, hint: () => 'Entries awaiting review' },
           { label: 'Weekly allocation', icon: Clock, tone: 'slate', value: (s) => formatHours(s.weeklyAllocatedHours), hint: (s) => `Hours across ${s.activeProjects} projects` },
         ]}
       />

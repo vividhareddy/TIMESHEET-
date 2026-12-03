@@ -1,5 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, ClipboardCheck, FolderKanban, Undo2, Users, Timer } from 'lucide-react';
+import { weeklyReviewPath } from '@/utils/approvalWeeks';
+import { usePendingApprovalWeeks } from '@/context/PendingApprovalWeeksContext';
 import { useAppData } from '@/context/AppDataContext';
 import { useCurrentUser, useLookups, useManagedProjects } from '@/hooks/useLookups';
 import { addDays, currentWeekStart, formatDate, formatShort, formatWeekRange, todayISO, weeksBack } from '@/utils/date';
@@ -16,6 +18,7 @@ import { BarList, ColumnChart } from '@/components/common/Charts';
 
 export function ManagerDashboard() {
   const user = useCurrentUser();
+  const { weeks: pendingWeeks } = usePendingApprovalWeeks();
   const navigate = useNavigate();
   const projects = useManagedProjects();
   const { timesheets, allocations, overtime } = useAppData();
@@ -26,7 +29,6 @@ export function ManagerDashboard() {
   const lastWeek = addDays(W, -7);
 
   const entries = timesheets.flatMap((t) => t.entries.filter((e) => ids.has(e.projectId)).map((e) => ({ t, e })));
-  const pending = entries.filter((x) => x.e.status === 'pending');
   const returned = entries.filter((x) => x.e.status === 'returned' || x.e.status === 'rejected');
   const active = activeAllocationsOn(allocations, todayISO());
 
@@ -53,7 +55,7 @@ export function ManagerDashboard() {
       <PageHeader
         title="Manager Dashboard"
         description={`${user.name} · ${projects.map((p) => p.name).join(', ') || 'No projects assigned'}`}
-        actions={<Button icon={ClipboardCheck} onClick={() => navigate('/manager/approvals')}>Review approvals ({pending.length})</Button>}
+        actions={<Button icon={ClipboardCheck} onClick={() => navigate('/manager/approvals')}>Review approvals{pendingWeeks ? ` (${pendingWeeks.length})` : ''}</Button>}
       />
 
       <SummaryStats
@@ -62,7 +64,7 @@ export function ManagerDashboard() {
         stats={[
           { label: 'Assigned projects', icon: FolderKanban, value: (s) => s.assignedProjects },
           { label: 'Team members', icon: Users, tone: 'slate', to: '/manager/team', value: (s) => s.teamMembers },
-          { label: 'Pending approvals', icon: ClipboardCheck, tone: 'amber', to: '/manager/approvals', value: (s) => s.pendingApprovals },
+          { label: 'Pending timesheets', icon: ClipboardCheck, tone: 'amber', to: '/manager/approvals', value: () => pendingWeeks?.length ?? '\u2014' },
           { label: 'Approved entries', icon: CheckCircle2, tone: 'green', value: (s) => s.approvedEntries },
           { label: 'Returned / rejected', icon: Undo2, tone: 'violet', value: (s) => s.returnedEntries, hint: () => 'Awaiting resubmission' },
           { label: 'Overtime pending', icon: Timer, tone: 'red', to: '/manager/overtime', value: (s) => s.pendingOvertime },
@@ -70,7 +72,7 @@ export function ManagerDashboard() {
       />
       {projects.length === 0 && (
         <Alert tone="info" className="mb-6" title="No projects assigned yet">
-          An administrator needs to assign you as project manager on a project before entries appear here.
+          An administrator can assign you to review Project Work. You can still review Training and Events for your direct reports.
         </Alert>
       )}
 
@@ -85,16 +87,18 @@ export function ManagerDashboard() {
         <Card>
           <CardHeader title="Awaiting your approval" actions={<Link to="/manager/approvals" className="inline-flex items-center gap-1 text-xs font-medium text-brand-600">Open <ArrowRight className="h-3 w-3" /></Link>} />
           <ul className="divide-y divide-slate-100">
-            {pending.slice(0, 6).map(({ t, e }) => (
-              <li key={`${t.id}-${e.projectId}`} className="flex items-center justify-between gap-3 px-5 py-3">
-                <PersonCell name={employeeName(t.employeeId)} sub={`${formatWeekRange(t.weekStart)}`} />
-                <span className="text-right text-sm">
-                  <span className="block font-semibold tabular-nums">{formatHours(entryTotal(e))}</span>
-                  <span className="text-xs text-slate-500">{projects.find((p) => p.id === e.projectId)?.name}</span>
-                </span>
+            {pendingWeeks?.slice(0, 6).map(([item]) => (
+              <li key={item.timesheetId}>
+                <Link to={weeklyReviewPath(item)} className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50">
+                  <PersonCell name={item.employee.name} sub={formatWeekRange(item.weekStart)} />
+                  <span className="text-right text-sm">
+                    <span className="block font-semibold tabular-nums">{formatHours(item.timesheetTotal)}</span>
+                    <span className="text-xs text-slate-500">Whole week</span>
+                  </span>
+                </Link>
               </li>
             ))}
-            {pending.length === 0 && <li className="px-5 py-6 text-sm text-slate-500">No pending approvals. 🎉</li>}
+            {!pendingWeeks?.length && <li className="px-5 py-6 text-sm text-slate-500">{pendingWeeks ? 'No pending approvals.' : 'Pending timesheets are unavailable.'}</li>}
           </ul>
         </Card>
 

@@ -130,26 +130,35 @@ export function allocationHealth(allocated: number, capacity: number): Allocatio
 
 // ------------------------------------------------------------- Timesheet math
 
-export function entryTotal(entry: TimesheetEntry): number {
+export function entryTotal(entry: Pick<TimesheetEntry, 'hours'>): number {
   return sum(entry.hours);
 }
 
-export function dailyTotals(entries: TimesheetEntry[]): number[] {
+export function dailyTotals(entries: Pick<TimesheetEntry, 'hours'>[]): number[] {
   return Array.from({ length: 7 }, (_, i) => sum(entries.map((e) => e.hours[i] ?? 0)));
 }
 
 export function timesheetTotal(ts: Timesheet | undefined): number {
   if (!ts) return 0;
-  return sum(ts.entries.map(entryTotal));
+  return sum(timesheetEntries(ts).map(entryTotal));
 }
 
 export function isEntryLocked(status: EntryStatus): boolean {
   return status === 'pending' || status === 'approved';
 }
 
-export function deriveTimesheetStatus(ts: Timesheet | undefined): TimesheetStatus {
-  if (!ts || ts.entries.length === 0) return 'not_started';
-  const statuses = ts.entries.map((e) => e.status);
+export function timesheetEntries(ts: Timesheet | undefined) {
+  return [...(ts?.entries ?? []), ...(ts?.activities ?? [])];
+}
+
+type StatusEntry = Pick<TimesheetEntry, 'status'> & { activityKind?: 'project' | 'training' | 'event' };
+
+export function deriveTimesheetStatus(ts: { entries: StatusEntry[]; activities?: StatusEntry[] } | undefined): TimesheetStatus {
+  const rows = [...(ts?.entries ?? []), ...(ts?.activities ?? [])];
+  const mixed = !!ts?.activities?.length || rows.some((row) => row.activityKind === 'training' || row.activityKind === 'event');
+  const submitted = mixed ? rows.filter((row) => row.status !== 'draft') : [];
+  const statuses = (submitted.length ? submitted : rows).map((row) => row.status);
+  if (!statuses.length) return 'not_started';
   if (statuses.every((s) => s === 'draft')) return 'draft';
   if (statuses.some((s) => s === 'returned')) return 'returned';
   if (statuses.some((s) => s === 'rejected')) return 'rejected';
@@ -160,8 +169,9 @@ export function deriveTimesheetStatus(ts: Timesheet | undefined): TimesheetStatu
 
 export function approvalProgress(ts: Timesheet | undefined): { approved: number; total: number } {
   if (!ts) return { approved: 0, total: 0 };
-  const submittedEntries = ts.entries.filter((e) => e.status !== 'draft');
-  return { approved: submittedEntries.filter((e) => e.status === 'approved').length, total: ts.entries.length };
+  const entries = timesheetEntries(ts);
+  const submittedEntries = entries.filter((e) => e.status !== 'draft');
+  return { approved: submittedEntries.filter((e) => e.status === 'approved').length, total: entries.length };
 }
 
 // ------------------------------------------------------------------ Overtime

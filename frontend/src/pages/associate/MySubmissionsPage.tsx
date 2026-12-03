@@ -7,7 +7,7 @@ import { useCurrentUser, useLookups, useReferenceData } from '@/hooks/useLookups
 import { useTableState } from '@/hooks/useTableState';
 import { formatDateTime, formatWeekRange } from '@/utils/date';
 import { formatHours } from '@/utils/format';
-import { deriveTimesheetStatus, entryTotal, expectedWeekHours, isEntryLocked, timesheetTotal } from '@/utils/timesheet';
+import { deriveTimesheetStatus, entryTotal, expectedWeekHours, isEntryLocked, timesheetEntries, timesheetTotal } from '@/utils/timesheet';
 import { PageHeader, ProgressBar, ProjectDot } from '@/components/common/Misc';
 import { Card } from '@/components/common/Card';
 import { IconButton } from '@/components/common/Button';
@@ -32,13 +32,13 @@ export function MySubmissionsPage() {
     { key: 'week', header: 'Week', sortable: true, render: (t) => <span className="whitespace-nowrap font-medium text-slate-800">{formatWeekRange(t.weekStart)}</span> },
     {
       key: 'projects',
-      header: 'Project entries',
+      header: 'Work activities',
       render: (t) => (
         <div className="space-y-1">
-          {t.entries.map((e) => (
-            <div key={e.projectId} className="flex items-center gap-2 text-xs">
-              <ProjectDot color={project(e.projectId)?.color ?? '#94a3b8'} />
-              <span className="w-16 truncate text-slate-700">{project(e.projectId)?.name}</span>
+          {timesheetEntries(t).map((e) => (
+            <div key={e.projectId ?? e.entryId} className="flex items-center gap-2 text-xs">
+              <ProjectDot color={(e.projectId !== undefined ? project(e.projectId)?.color : e.activityKind === 'training' ? '#0d9488' : '#9333ea') ?? '#94a3b8'} />
+              <span className="w-28 truncate text-slate-700">{e.projectId !== undefined ? project(e.projectId)?.name : e.name}</span>
               <span className="w-10 text-right tabular-nums text-slate-500">{formatHours(entryTotal(e))}</span>
               <StatusBadge status={e.status} />
             </div>
@@ -52,11 +52,12 @@ export function MySubmissionsPage() {
       key: 'progress',
       header: 'Approval progress',
       render: (t) => {
-        const ok = t.entries.filter((e) => e.status === 'approved').length;
+        const entries = timesheetEntries(t);
+        const ok = entries.filter((e) => e.status === 'approved').length;
         return (
           <div className="flex items-center gap-2">
-            <ProgressBar value={ok} max={t.entries.length} tone="green" className="w-20" />
-            <span className="text-xs text-slate-500">{ok}/{t.entries.length}</span>
+            <ProgressBar value={ok} max={entries.length} tone="green" className="w-20" />
+            <span className="text-xs text-slate-500">{ok}/{entries.length}</span>
           </div>
         );
       },
@@ -70,7 +71,7 @@ export function MySubmissionsPage() {
       render: (t) => (
         <div className="flex justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
           <IconButton icon={Eye} label="View details" onClick={() => setViewing(t)} />
-          <IconButton icon={Pencil} label="Open in timesheet" disabled={t.entries.every((e) => isEntryLocked(e.status))} onClick={() => navigate(`/associate/timesheet?week=${t.weekStart}`)} />
+          <IconButton icon={Pencil} label="Open in timesheet" disabled={timesheetEntries(t).every((e) => isEntryLocked(e.status))} onClick={() => navigate(`/associate/timesheet?week=${t.weekStart}`)} />
         </div>
       ),
     },

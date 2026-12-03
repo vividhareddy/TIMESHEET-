@@ -8,9 +8,9 @@ export function TimesheetApprovalsPage() {
     <div>
       <PageHeader
         title="Timesheet Approvals"
-        description={`Entries for the projects you manage: ${projects.map((p) => p.name).join(', ') || 'none'}. Other project hours on the same timesheet are approved by their own PM.`}
+        description="Review weekly submissions. Project Work goes to the project manager. Training and Events go to the reporting manager."
       />
-      <ApprovalBoard projectIds={projects.map((p) => p.id)} />
+      <ApprovalBoard groupWeeks projectIds={projects.map((p) => p.id)} />
     </div>
   );
 }

@@ -7,7 +7,7 @@ import { useTableState } from '@/hooks/useTableState';
 import { useAsyncAction } from '@/hooks/useAsyncAction';
 import { addDays, currentWeekStart, formatWeekRange, weeksBack } from '@/utils/date';
 import { cn, downloadCsv, formatHours, sum } from '@/utils/format';
-import { allocationsForWeek, deriveTimesheetStatus, expectedWeekHours, timesheetTotal } from '@/utils/timesheet';
+import { allocationsForWeek, deriveTimesheetStatus, expectedWeekHours, timesheetEntries, timesheetTotal } from '@/utils/timesheet';
 import { PageHeader, PersonCell, ProgressBar, ProjectDot } from '@/components/common/Misc';
 import { Card } from '@/components/common/Card';
 import { Button, IconButton } from '@/components/common/Button';
@@ -63,8 +63,8 @@ export function AdminTimesheetsPage() {
           actual: timesheetTotal(ts),
           allocated: sum(allocs.map((a) => a.weeklyHours)),
           expected: expectedWeekHours(emp, calendarOf(emp), leaves, w),
-          approved: ts?.entries.filter((e) => e.status === 'approved').length ?? 0,
-          entries: ts?.entries.length ?? allocs.length,
+          approved: timesheetEntries(ts).filter((e) => e.status === 'approved').length,
+          entries: ts ? timesheetEntries(ts).length : allocs.length,
         });
       }
     }
@@ -87,12 +87,17 @@ export function AdminTimesheetsPage() {
     { key: 'week', header: 'Week', sortable: true, render: (r) => <span className="whitespace-nowrap">{formatWeekRange(r.weekStart)}</span> },
     {
       key: 'projects',
-      header: 'Projects',
+      header: 'Work activities',
       hideOnTablet: true,
       render: (r) => (
         <div className="flex flex-wrap gap-1.5">
           {(r.timesheet?.entries.map((e) => e.projectId) ?? allocationsForWeek(allocations, r.employee.id, r.weekStart).map((a) => a.projectId)).map((pid) => (
             <span key={pid} className="inline-flex items-center gap-1 text-xs text-slate-600"><ProjectDot color={project(pid)?.color ?? '#94a3b8'} />{project(pid)?.name}</span>
+          ))}
+          {r.timesheet?.activities?.map((entry) => (
+            <span key={entry.entryId} className="inline-flex items-center gap-1 text-xs text-slate-600">
+              <ProjectDot color={entry.activityKind === 'training' ? '#0d9488' : '#9333ea'} />{entry.name}
+            </span>
           ))}
         </div>
       ),

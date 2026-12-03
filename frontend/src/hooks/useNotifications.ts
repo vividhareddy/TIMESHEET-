@@ -1,10 +1,12 @@
 import { useMemo } from 'react';
 import type { Notification, Role } from '@/types';
 import { useAppData } from '@/context/AppDataContext';
+import { usePendingApprovalWeeks } from '@/context/PendingApprovalWeeksContext';
+import { pendingWeeksLabel } from '@/utils/approvalWeeks';
 import { useReviewNotifications } from '@/context/ReviewNotificationsContext';
 import { useCurrentUser, useLookups } from './useLookups';
 import { formatWeekRange, currentWeekStart, formatDateTime } from '@/utils/date';
-import { deriveTimesheetStatus } from '@/utils/timesheet';
+import { deriveTimesheetStatus, timesheetEntries } from '@/utils/timesheet';
 
 export interface BadgeCounts {
   approvals: number;
@@ -19,6 +21,7 @@ export function useNotifications() {
   const role = user.systemRole;
   const { timesheets, overtime, leaves, projects, employees } = useAppData();
   const { projectName } = useLookups();
+  const { weeks: pendingWeeks } = usePendingApprovalWeeks();
   const { reviews, refreshReviews, setReviewRead } = useReviewNotifications();
 
   const { items: reminders, counts } = useMemo(() => {
@@ -29,13 +32,14 @@ export function useNotifications() {
     if (r === 'manager' || r === 'admin') {
       const myProjects = new Set(projects.filter((p) => r === 'admin' || p.managerId === user.id).map((p) => p.id));
       const pendingEntries = timesheets.flatMap((t) => t.entries.filter((e) => e.status === 'pending' && myProjects.has(e.projectId)).map(() => t));
-      counts.approvals = pendingEntries.length;
-      counts.overtime = overtime.filter((o) => o.status === 'pending' && myProjects.has(o.projectId)).length;
       const directReports = new Set(employees.filter((e) => r === 'admin' || e.managerId === user.id).map((e) => e.id));
+      const manualPending = timesheets.filter((t) => t.employeeId !== user.id && directReports.has(t.employeeId)).flatMap((t) => t.activities ?? []).filter((entry) => entry.status === 'pending');
+      counts.approvals = r === 'manager' ? pendingWeeks?.length ?? 0 : pendingEntries.length + manualPending.length;
+      counts.overtime = overtime.filter((o) => o.status === 'pending' && myProjects.has(o.projectId)).length;
       counts.leave = leaves.filter((l) => l.status === 'pending' && directReports.has(l.employeeId)).length;
       const base = r === 'admin' ? '/admin/approvals' : '/manager';
       if (counts.approvals)
-        items.push({ id: 'n-appr', title: `${counts.approvals} timesheet entries awaiting approval`, description: 'Review submitted project hours.', to: r === 'admin' ? base : `${base}/approvals`, tone: 'warning' });
+        items.push({ id: 'n-appr', title: r === 'manager' ? pendingWeeksLabel(counts.approvals) : `${counts.approvals} timesheet entries awaiting approval`, description: 'Review submitted timesheet hours.', to: r === 'admin' ? base : `${base}/approvals`, tone: 'warning' });
       if (counts.overtime)
         items.push({ id: 'n-ot', title: `${counts.overtime} overtime requests pending`, description: 'Additional hours need a decision.', to: r === 'admin' ? `${base}?tab=overtime` : `${base}/overtime`, tone: 'info' });
       if (counts.leave)
@@ -48,10 +52,10 @@ export function useNotifications() {
         const status = deriveTimesheetStatus(t);
         if (status === 'returned' || status === 'rejected') counts.returned += 1;
         if (status === 'returned') {
-          const entry = t.entries.find((e) => e.status === 'returned' || e.status === 'rejected');
+          const entry = timesheetEntries(t).find((e) => e.status === 'returned');
           items.push({
             id: `n-ret-${t.id}`,
-            title: `${projectName(entry?.projectId)} hours ${status} — ${formatWeekRange(t.weekStart)}`,
+            title: `${entry && entry.projectId === undefined ? entry.name : projectName(entry?.projectId)} hours ${status} — ${formatWeekRange(t.weekStart)}`,
             description: entry?.managerComment ?? 'Please review and resubmit.',
             to: `/associate/timesheet?week=${t.weekStart}`,
             tone: 'danger',
@@ -64,7 +68,7 @@ export function useNotifications() {
       }
     }
     return { counts, items };
-  }, [role, user.id, timesheets, overtime, leaves, projects, employees, projectName]);
+  }, [role, user.id, timesheets, overtime, leaves, projects, employees, projectName, pendingWeeks]);
 
   const reviewItems = useMemo<Notification[]>(() => reviews.map((review) => ({
     id: `review-${review.id}`,

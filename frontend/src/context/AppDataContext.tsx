@@ -54,6 +54,7 @@ import {
   ApiError,
 } from '@/services';
 import { useSession } from './SessionContext';
+import { PendingApprovalWeeksProvider } from './PendingApprovalWeeksContext';
 import { ReviewNotificationsProvider } from './ReviewNotificationsContext';
 import { ErrorScreen, LoadingScreen } from '@/components/common/StatusScreen';
 import { Button } from '@/components/common/Button';
@@ -149,7 +150,7 @@ interface AppDataApi extends AppData {
   // timesheets & approvals
   saveTimesheet(weekStart: ISODate, entries: TimesheetEntry[], submit: boolean, overtimeProjectChoice?: Record<number, string>): Promise<Timesheet>;
   reviewEntries(items: ApprovalItemRef[], action: ReviewAction, comment?: string): Promise<void>;
-  modifyEntryHours(item: ApprovalItemRef, hours: number[], reason: string): Promise<void>;
+  modifyEntryHours(item: { timesheetId: string; projectId: string }, hours: number[], reason: string): Promise<void>;
   reopenTimesheet(timesheetId: string, reason: string): Promise<void>;
   // calendars & reference data
   createCalendar(input: CalendarInput): Promise<WorkCalendar>;
@@ -281,7 +282,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         await approvalService.review({ items, action, comment });
         await refresh('timesheets', 'overtime');
       },
-      async modifyEntryHours(item: ApprovalItemRef, hours: number[], reason: string) {
+      async modifyEntryHours(item: { timesheetId: string; projectId: string }, hours: number[], reason: string) {
         const saved = await approvalService.modifyHours({ ...item, hours, reason });
         patch('timesheets', (l) => upsert(l, saved));
         await refresh('overtime');
@@ -403,7 +404,9 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   if (!value) return <LoadingScreen label="Loading workspace…" />;
   return (
     <AppDataContext.Provider value={value}>
-      <ReviewNotificationsProvider key={user?.id}>{children}</ReviewNotificationsProvider>
+      <PendingApprovalWeeksProvider key={user?.id} enabled={user?.systemRole === 'manager'} timesheets={value.timesheets}>
+        <ReviewNotificationsProvider>{children}</ReviewNotificationsProvider>
+      </PendingApprovalWeeksProvider>
     </AppDataContext.Provider>
   );
 }

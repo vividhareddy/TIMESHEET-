@@ -36,7 +36,7 @@ export function ApprovalHistory({ events, projectId }: { events: ApprovalEvent[]
             <div className="min-w-0 pt-0.5">
               <p className="text-sm text-slate-700">
                 <span className="font-medium text-slate-900">{employeeName(e.actorId)}</span> {meta.label}
-                {e.projectId && <span className="font-medium text-slate-900"> {projectName(e.projectId)}</span>}
+                {(e.activityName || e.projectId) && <span className="font-medium text-slate-900"> {e.activityName ?? projectName(e.projectId!)}</span>}
               </p>
               <p className="text-xs text-slate-400">{formatDateTime(e.at)}</p>
               {e.comment && e.action !== 'saved' && e.action !== 'submitted' && (

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CalendarOff, CheckCircle2, Hourglass, ListChecks, XCircle } from 'lucide-react';
 import { useAppData } from '@/context/AppDataContext';
+import { timesheetEntries } from '@/utils/timesheet';
 import { todayISO } from '@/utils/date';
 import { PageHeader, Tabs, Alert } from '@/components/common/Misc';
 import { Card, CardHeader } from '@/components/common/Card';
@@ -19,7 +20,7 @@ export function AdminApprovalsPage() {
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || 'timesheets';
 
-  const pendingEntries = timesheets.flatMap((t) => t.entries).filter((e) => e.status === 'pending').length;
+  const pendingEntries = timesheets.flatMap(timesheetEntries).filter((e) => e.status === 'pending').length;
 
   const leaveGroups = useMemo(() => groupLeaves(leaves), [leaves]);
   const today = todayISO();
@@ -41,7 +42,7 @@ export function AdminApprovalsPage() {
       {tab === 'timesheets' && (
         <>
           <Alert tone="info" icon={Info} className="mb-4">
-            Project managers approve entries for their own projects. As an administrator you can act on any entry as an authorised override — actions are recorded in the history under your name.
+            Project managers review Project Work. Reporting managers review Training and Events. As an administrator you can act on any entry as an authorised override — actions are recorded in the history under your name.
           </Alert>
           <ApprovalBoard />
         </>

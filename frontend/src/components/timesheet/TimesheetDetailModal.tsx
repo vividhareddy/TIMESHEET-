@@ -7,7 +7,7 @@ import { useAppData } from '@/context/AppDataContext';
 import { useLookups } from '@/hooks/useLookups';
 import { formatWeekRange } from '@/utils/date';
 import { formatHours } from '@/utils/format';
-import { allocationsForWeek, deriveTimesheetStatus, expectedWeekHours, timesheetTotal } from '@/utils/timesheet';
+import { allocationsForWeek, deriveTimesheetStatus, expectedWeekHours, timesheetEntries, timesheetTotal } from '@/utils/timesheet';
 import { HoursTable } from './HoursTable';
 import { ApprovalHistory } from './ApprovalHistory';
 import { TaskSummaryList, type TaskSummaryRow } from './TaskSummaryList';
@@ -67,19 +67,29 @@ export function TimesheetDetailModal({ timesheet, onClose, actions }: Props) {
       <div className="mt-5">
         <HoursTable entries={timesheet.entries} weekStart={timesheet.weekStart} calendar={cal} allocations={allocs} dailyThreshold={policy.dailyThreshold} />
       </div>
+      {(['training', 'event'] as const).map((kind) => {
+        const rows = timesheet.activities?.filter((entry) => entry.activityKind === kind) ?? [];
+        if (!rows.length) return null;
+        return (
+          <div key={kind} className="mt-5 space-y-2">
+            <h4 className="text-sm font-semibold">{kind === 'training' ? 'Training' : 'Events'}</h4>
+            <HoursTable entries={rows} weekStart={timesheet.weekStart} calendar={cal} dailyThreshold={policy.dailyThreshold} />
+          </div>
+        );
+      })}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <div>
           <h4 className="mb-3 text-sm font-semibold text-slate-800">Tasks & comments</h4>
           <TaskSummaryList rows={taskRows} emptyMessage="No tasks recorded for this week." />
           <div className="mt-3 space-y-2">
-            {timesheet.entries
+            {timesheetEntries(timesheet)
               .filter((e) => e.managerComment)
               .map((e) => (
-                <p key={e.projectId} className="flex gap-2 rounded bg-slate-50 px-2.5 py-2 text-xs text-slate-600">
+                <p key={e.projectId ?? e.entryId} className="flex gap-2 rounded bg-slate-50 px-2.5 py-2 text-xs text-slate-600">
                   <MessageSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
                   <span>
-                    <span className="font-medium text-slate-700">{project(e.projectId)?.name}:</span> {e.managerComment}
+                    <span className="font-medium text-slate-700">{e.projectId !== undefined ? project(e.projectId)?.name : e.name}:</span> {e.managerComment}
                   </span>
                 </p>
               ))}

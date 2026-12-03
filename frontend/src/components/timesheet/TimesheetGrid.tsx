@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight, Lock, MessageSquare, NotebookPen, Plane } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, Lock, MessageSquare, NotebookPen, Pencil, Plane, Plus, Trash2 } from 'lucide-react';
 import type { EntryType, TimesheetEntry, TimesheetTask } from '@/types';
+import type { ManualActivityEntry, ManualActivityKind } from '@/services/timesheetService';
 import type { DayExpectation } from '@/utils/timesheet';
 import { dailyTotals, ENTRY_TYPE_LABEL, entryTotal, isEntryLocked } from '@/utils/timesheet';
 import { DAY_SHORT, formatDate, formatShort } from '@/utils/date';
@@ -9,6 +10,8 @@ import { useLookups } from '@/hooks/useLookups';
 import { useToast } from '@/context/ToastContext';
 import { StatusBadge } from '@/components/common/Badge';
 import { ProjectDot } from '@/components/common/Misc';
+import { Button } from '@/components/common/Button';
+import { activityStyles, type ActivityHours } from './ActivityCategories';
 import { ProjectTaskPanel } from './ProjectTaskPanel';
 
 const ENTRY_TYPE_ORDER: EntryType[] = ['regular', 'half_day', 'leave', 'holiday', 'overtime'];
@@ -18,6 +21,15 @@ const defaultEntryTypes = (): EntryType[] => Array(7).fill('regular');
 
 interface TimesheetGridProps {
   entries: TimesheetEntry[];
+  activities?: {
+    hours: ActivityHours;
+    entries: ManualActivityEntry[];
+    onAdd: (kind: ManualActivityKind) => void;
+    onEdit: (entry: ManualActivityEntry) => void;
+    onRemove: (id: string) => void;
+    onChange: (entry: ManualActivityEntry) => void;
+  };
+  activitiesReadOnly?: boolean;
   onChange: (entries: TimesheetEntry[]) => void;
   days: DayExpectation[];
   showWeekend: boolean;
@@ -36,6 +48,8 @@ interface TimesheetGridProps {
 export function TimesheetGrid({
   entries,
   onChange,
+  activities,
+  activitiesReadOnly,
   days,
   showWeekend,
   allowWeekendEntry,
@@ -50,7 +64,7 @@ export function TimesheetGrid({
   const toast = useToast();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const dayIdx = showWeekend ? [0, 1, 2, 3, 4, 5, 6] : [0, 1, 2, 3, 4];
-  const totals = dailyTotals(entries);
+  const totals = dailyTotals([...entries, ...(activities?.entries ?? [])]);
   const leaveRow = days.map((d) => d.leaveHours);
   const hasLeave = leaveRow.some((h) => h > 0);
 
@@ -97,14 +111,94 @@ export function TimesheetGrid({
     });
   };
 
+  const dailyCells = (
+    e: TimesheetEntry | ManualActivityEntry,
+    label: string | undefined,
+    locked: boolean,
+    changeHour: (i: number, raw: string, commit?: boolean) => void,
+    changeType: (i: number, type: EntryType) => void,
+    manual = false,
+  ) => dayIdx.map((i) => {
+    const d = days[i];
+    const weekend = i > 4;
+    const disabled = locked || (weekend && !allowWeekendEntry);
+    const value = e.hours[i] ?? 0;
+    const type = e.entryTypes?.[i] ?? 'regular';
+    const hoursDisabled = disabled || type === 'half_day' || type === 'leave' || type === 'holiday';
+    return (
+      <td key={i} className={cn('px-1.5 py-2.5 text-center', (weekend || d.holiday) && 'bg-slate-50')}>
+        <input
+          type="number"
+          inputMode="decimal"
+          min={0}
+          max={24}
+          step={increment}
+          disabled={hoursDisabled}
+          aria-label={`${label} ${DAY_SHORT[i]} hours`}
+          value={value === 0 ? '' : value}
+          placeholder="0"
+          onChange={(ev) => changeHour(i, ev.target.value)}
+          onBlur={(ev) => changeHour(i, ev.target.value, true)}
+          className={cn(
+            'no-spin h-9 w-full min-w-[52px] max-w-[68px] rounded-md border text-center text-sm tabular-nums transition-colors focus:outline-none focus:ring-2',
+            hoursDisabled
+              ? 'cursor-not-allowed border-transparent bg-transparent text-slate-600'
+              : 'border-slate-300 bg-white text-slate-800 focus:border-brand-500 focus:ring-brand-500/20',
+            !hoursDisabled && value % increment !== 0 && 'border-amber-400',
+          )}
+        />
+        <select
+          disabled={disabled}
+          aria-label={`${label} ${DAY_SHORT[i]} entry type`}
+          value={type}
+          onChange={(ev) => changeType(i, ev.target.value as EntryType)}
+          className={cn(
+            'no-spin mt-1 h-6 w-full min-w-[52px] max-w-[68px] rounded border bg-white text-center text-[10px] text-slate-500 transition-colors focus:outline-none focus:ring-1 focus:ring-brand-500/20',
+            disabled ? 'cursor-not-allowed border-transparent bg-transparent' : 'border-slate-200',
+            type !== 'regular' && 'font-medium text-brand-700',
+          )}
+        >
+          {ENTRY_TYPE_OPTIONS.filter((o) => !manual || o.value !== 'overtime').map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </td>
+    );
+  });
+
   const colCount = dayIdx.length + 3;
+
+  const activityHeading = (kind: keyof ActivityHours) => {
+    if (!activities) return null;
+    const { label, icon: Icon, heading, button } = activityStyles[kind];
+    return (
+      <tr>
+        <th colSpan={colCount} className={cn('timesheet-category-heading px-4 py-2.5 text-left', heading)} data-activity-kind={kind}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 font-semibold">
+              <Icon className="h-4 w-4" aria-hidden="true" />
+              {label}
+              <span className="timesheet-category-hours rounded-full bg-white/80 px-2 py-0.5 text-xs tabular-nums">{formatHours(activities.hours[kind])}</span>
+            </div>
+            {kind !== 'project' && (
+              <Button size="sm" variant="secondary" icon={Plus} className={cn("timesheet-category-add", button)} disabled={activitiesReadOnly} onClick={() => activities.onAdd(kind)}>
+                {kind === 'training' ? 'Add Training' : 'Add Event'}
+              </Button>
+            )}
+          </div>
+        </th>
+      </tr>
+    );
+  };
 
   return (
     <div className="relative overflow-x-auto">
       <table className="w-full min-w-[760px] text-sm">
         <thead>
           <tr className="border-b border-slate-200 bg-slate-50/80 text-xs text-slate-500">
-            <th className="w-[230px] px-4 py-2.5 text-left font-semibold uppercase tracking-wide">Project</th>
+            <th className="w-[230px] px-4 py-2.5 text-left font-semibold uppercase tracking-wide">{activities ? 'Work Activity' : 'Project'}</th>
             {dayIdx.map((i) => {
               const d = days[i];
               const weekend = i > 4;
@@ -128,6 +222,7 @@ export function TimesheetGrid({
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
+          {activityHeading('project')}
           {entries.map((e) => {
             const p = project(e.projectId);
             const locked = readOnly || isEntryLocked(e.status);
@@ -169,55 +264,7 @@ export function TimesheetGrid({
                       </span>
                     </button>
                   </td>
-                  {dayIdx.map((i) => {
-                    const d = days[i];
-                    const weekend = i > 4;
-                    const disabled = locked || (weekend && !allowWeekendEntry);
-                    const value = e.hours[i] ?? 0;
-                    const type = e.entryTypes?.[i] ?? 'regular';
-                    const hoursDisabled = disabled || type === 'half_day' || type === 'leave' || type === 'holiday';
-                    return (
-                      <td key={i} className={cn('px-1.5 py-2.5 text-center', (weekend || d.holiday) && 'bg-slate-50')}>
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          min={0}
-                          max={24}
-                          step={increment}
-                          disabled={hoursDisabled}
-                          aria-label={`${p?.name} ${DAY_SHORT[i]} hours`}
-                          value={value === 0 ? '' : value}
-                          placeholder="0"
-                          onChange={(ev) => setHour(e.projectId, i, ev.target.value)}
-                          onBlur={(ev) => setHour(e.projectId, i, ev.target.value, true)}
-                          className={cn(
-                            'no-spin h-9 w-full min-w-[52px] max-w-[68px] rounded-md border text-center text-sm tabular-nums transition-colors focus:outline-none focus:ring-2',
-                            hoursDisabled
-                              ? 'cursor-not-allowed border-transparent bg-transparent text-slate-600'
-                              : 'border-slate-300 bg-white text-slate-800 focus:border-brand-500 focus:ring-brand-500/20',
-                            !hoursDisabled && value % increment !== 0 && 'border-amber-400',
-                          )}
-                        />
-                        <select
-                          disabled={disabled}
-                          aria-label={`${p?.name} ${DAY_SHORT[i]} entry type`}
-                          value={type}
-                          onChange={(ev) => setType(e.projectId, i, ev.target.value as EntryType)}
-                          className={cn(
-                            'no-spin mt-1 h-6 w-full min-w-[52px] max-w-[68px] rounded border bg-white text-center text-[10px] text-slate-500 transition-colors focus:outline-none focus:ring-1 focus:ring-brand-500/20',
-                            disabled ? 'cursor-not-allowed border-transparent bg-transparent' : 'border-slate-200',
-                            type !== 'regular' && 'font-medium text-brand-700',
-                          )}
-                        >
-                          {ENTRY_TYPE_OPTIONS.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    );
-                  })}
+                  {dailyCells(e, p?.name, locked, (i, value, commit) => setHour(e.projectId, i, value, commit), (i, type) => setType(e.projectId, i, type))}
                   <td className="px-3 py-2.5 text-right tabular-nums">
                     <div className="font-semibold text-slate-800">{formatHours(total)}</div>
                   </td>
@@ -257,6 +304,45 @@ export function TimesheetGrid({
             );
           })}
 
+          {activities && (['training', 'event'] as const).map((kind) => (
+            <Fragment key={kind}>
+              {activityHeading(kind)}
+              {activities.entries.filter((entry) => entry.activityKind === kind).map((entry) => {
+                const locked = !!activitiesReadOnly || isEntryLocked(entry.status);
+                return (
+                  <tr key={entry.entryId} className={cn(locked && 'bg-slate-50/60')}>
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-slate-800">{entry.name}</div>
+                      {entry.activityKind === 'training' && <div className="text-xs text-slate-500">{entry.trainingSource === 'company_lms' ? 'Company LMS' : 'Other Required Training'}</div>}
+                      <div className="max-w-[210px] truncate text-xs text-slate-500" title={entry.description}>{entry.description}</div>
+                      {!locked && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          <Button size="sm" variant="ghost" icon={Pencil} className="h-7 px-2" onClick={() => activities.onEdit(entry)}>Edit</Button>
+                          {entry.status === 'draft' && (
+                            <Button size="sm" variant="ghost" icon={Trash2} className="h-7 px-2 text-rose-700 hover:bg-rose-50 hover:text-rose-800" onClick={() => activities.onRemove(entry.entryId)}>Remove</Button>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                    {dailyCells(entry, entry.name, locked, (i, raw, commit) => {
+                      const hours = [...entry.hours];
+                      const value = Math.max(0, Math.min(24, Number(raw) || 0));
+                      hours[i] = commit ? roundToIncrement(value, increment) : value;
+                      activities.onChange({ ...entry, hours });
+                    }, (i, type) => {
+                      const hours = [...entry.hours];
+                      const entryTypes = [...entry.entryTypes];
+                      entryTypes[i] = type;
+                      if (type !== 'regular') hours[i] = type === 'half_day' ? halfDayHours : 0;
+                      activities.onChange({ ...entry, hours, entryTypes });
+                    }, true)}
+                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-800">{formatHours(entryTotal(entry))}</td>
+                    <td className="px-3 py-2.5"><StatusBadge status={entry.status} /></td>
+                  </tr>
+                );
+              })}
+            </Fragment>
+          ))}
           {hasLeave && (
             <tr className="bg-teal-50/40 text-teal-800">
               <td className="px-4 py-2.5">

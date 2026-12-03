@@ -19,8 +19,6 @@ import {
   CalendarCheck,
   CalendarRange,
   CalendarSearch,
-  CircleCheck,
-  CircleX,
   CheckSquare,
   ClipboardList,
   Clock,
@@ -39,7 +37,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import type { LeaveDuration, Role, TimesheetReviewNotification, TimesheetStatus } from '@/types';
+import type { LeaveDuration, Role, TimesheetStatus } from '@/types';
 import type { CatalogCourse, TeamAvailability, WorkProgressEmployeeRow, WorkProgressQuery } from '@/types/api';
 import { IS_MOCK_MODE, leaveService, lmsService, workProgressService } from '@/services';
 import { useAppData } from '@/context/AppDataContext';
@@ -47,10 +45,14 @@ import { useCurrentUser, useLookups, useManagedProjects } from '@/hooks/useLooku
 import { useNotifications } from '@/hooks/useNotifications';
 import { useTeam } from '@/hooks/useTeam';
 import { useLmsLauncher, type LmsPage } from '@/hooks/useLmsLauncher';
-import { currentWeekStart, formatDate, formatDateTime, formatWeekRange, todayISO } from '@/utils/date';
+import { currentWeekStart, formatDate, formatWeekRange, todayISO } from '@/utils/date';
 import { deriveTimesheetStatus, entryTotal, findHoliday, isWorkingDay, timesheetTotal } from '@/utils/timesheet';
 import { cn } from '@/utils/format';
 import { PROJECT_COLOR_PALETTE } from '@/constants/ui';
+import { usePendingApprovalWeeks } from '@/context/PendingApprovalWeeksContext';
+import { pendingWeeksLabel } from '@/utils/approvalWeeks';
+import { PendingApprovalCards } from './PendingApprovalCards';
+import { WeeklyReviewCards } from './WeeklyReviewCards';
 import { takeSignInGreeting } from './greeting';
 import { homePath } from '@/routes/navigation';
 import { ConfettiRain, DrawnCheck, PartyBurst, Sparkles as SparkleBursts, type SparkleBurst } from './celebrations';
@@ -91,7 +93,6 @@ type LeaveStep =
 type Action =
   | { kind: 'node'; node: NodeId }
   | { kind: 'nav'; to: string }
-  | { kind: 'review-notification'; review: TimesheetReviewNotification; to: string }
   | { kind: 'lms'; page?: LmsPage }
   | { kind: 'leave'; step: LeaveStep }
   /** Course answers: the overview, or one category's courses. */
@@ -142,7 +143,7 @@ const ACCENTS: Record<Accent, string> = {
 type Card =
   | { kind: 'week'; title: string; hours: number; target: number; status: string; projects: { name: string; color: string; hours: number }[] }
   | { kind: 'summary'; title: string; rows: { label: string; value: string }[]; footer?: string }
-  | { kind: 'review'; review: TimesheetReviewNotification }
+  | { kind: 'weekly-reviews'; pendingApprovals?: boolean }
   | { kind: 'list'; title: string; rows: ListRow[] };
 
 type Tone = 'green' | 'amber' | 'red' | 'blue' | 'slate';
@@ -244,9 +245,10 @@ function framingLms(): Window | null {
 export function AssistantWidget({ role, embedded = false }: { role: Role; embedded?: boolean }) {
   const navigate = useNavigate();
   const user = useCurrentUser();
-  const { timesheets, leaves, leaveTypes, calendars, employees, applyLeave, allocations, projects } = useAppData();
-  const { employeeName, project } = useLookups();
+  const { timesheets, leaves, leaveTypes, calendars, employees, applyLeave, allocations, projects, refresh } = useAppData();
+  const { employeeName, project, projectName } = useLookups();
   const { counts, items, attention, refreshReviews, setReviewRead } = useNotifications();
+  const { weeks: pendingWeeks, refresh: refreshPendingWeeks } = usePendingApprovalWeeks();
   const lms = useLmsLauncher();
   const myTeam = useTeam();
   const myManagedProjects = useManagedProjects();
@@ -275,7 +277,9 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
   const epoch = useRef(0);
 
   const firstName = user.name.split(' ')[0] || user.name;
-  const attentionCount = attention.length;
+  const reviews = items.flatMap((item) => item.review ? [item.review] : []);
+  const weeklyUnread = new Set(reviews.filter((review) => !review.read).map((review) => review.weekStart));
+  const attentionCount = attention.filter((item) => !item.review).length + weeklyUnread.size;
 
   /** Builds a step of the conversation from the latest data. */
   const build = (node: NodeId): Reply => {
@@ -369,10 +373,8 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
     }
     if (role === 'manager') {
       return {
-        text:
-          counts.approvals || counts.overtime
-            ? `You have ${counts.approvals} timesheet ${counts.approvals === 1 ? 'entry' : 'entries'} and ${counts.overtime} overtime request${counts.overtime === 1 ? '' : 's'} waiting for you.`
-            : 'Nothing is waiting for your approval right now. 👍',
+        text: counts.overtime ? `${counts.overtime} overtime request${counts.overtime === 1 ? '' : 's'} waiting for you.` : '',
+        card: { kind: 'weekly-reviews', pendingApprovals: true },
         options: [
           { id: 'ts-ot', label: 'Overtime requests', icon: Timer, count: counts.overtime || undefined, action: { kind: 'nav', to: '/manager/overtime' } },
           { id: 'ts-cal', label: 'Team calendar', icon: CalendarRange, count: counts.leave || undefined, action: { kind: 'nav', to: '/manager/calendar' } },
@@ -413,16 +415,13 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
   }
 
   function attentionStep(): Reply {
-    if (attention.length === 0) return { text: "You're all caught up. Nothing is waiting on you right now. 🎉", options: [BACK] };
-    const reminders = attention.filter((item) => !item.review).slice(0, 5);
-    const reviews = attention.filter((item) => item.review).slice(0, 5);
+    if (attentionCount === 0 && !reviews.length && role !== 'manager') return { text: "You're all caught up. Nothing is waiting on you right now.", options: [BACK] };
+    const reminders = attention.filter((item) => !item.review && (role !== 'manager' || item.id !== 'n-appr')).slice(0, 5);
     return {
-      text: `Here ${attentionCount === 1 ? 'is 1 thing' : `are ${attentionCount} things`} that need${attentionCount === 1 ? 's' : ''} your attention:`,
-      options: [...[...reminders, ...reviews].map((i): Option => ({
-        id: `att-${i.id}`, label: i.title, icon: Bell,
-        action: i.review
-          ? { kind: 'review-notification', review: i.review, to: i.to }
-          : { kind: 'nav', to: i.to },
+      text: attentionCount ? `${attentionCount} ${attentionCount === 1 ? 'item needs' : 'items need'} your attention.` : reviews.length ? "You're all caught up. Your timesheet reviews are below." : '',
+      ...(reviews.length || role === 'manager' ? { card: { kind: 'weekly-reviews', pendingApprovals: role === 'manager' } } : {}),
+      options: [...reminders.map((item): Option => ({
+        id: `att-${item.id}`, label: item.title, icon: Bell, action: { kind: 'nav', to: item.to },
       })), BACK],
     };
   }
@@ -492,17 +491,18 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
         const reply = buildRef.current(node);
         push('bot', reply.text, reply.options, { card: reply.card, tone: reply.tone });
       });
+      if (role === 'manager' && (node === 'timesheet' || node === 'attention')) refreshPendingWeeks();
       if (node === 'attention') {
         const conversation = epoch.current;
         setTyping(true);
-        void refreshReviews().then(() => {
+        void Promise.allSettled([refreshReviews(), ...(role === 'associate' ? [refresh('timesheets')] : [])]).then(() => {
           if (epoch.current === conversation) respond();
         });
       } else {
         respond();
       }
     },
-    [later, push, refreshReviews],
+    [later, push, refreshReviews, refreshPendingWeeks, refresh, role],
   );
 
   /** Shows the typing dots while `load` runs (at least TYPING_MS), then posts its reply. */
@@ -1082,16 +1082,20 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
   useEffect(() => () => timers.current.forEach((id) => window.clearTimeout(id)), []);
 
   useEffect(() => {
-    if (open) void refreshReviews();
+    if (open) {
+      void refreshReviews();
+      if (role === 'manager') refreshPendingWeeks();
+    }
     if (!embedded) return;
     const onReopen = (event: MessageEvent) => {
       if (event.source === window.parent && event.origin === window.location.origin && event.data?.type === 'timetrack-assistant:open') {
         void refreshReviews();
+        if (role === 'manager') refreshPendingWeeks();
       }
     };
     window.addEventListener('message', onReopen);
     return () => window.removeEventListener('message', onReopen);
-  }, [open, embedded, refreshReviews]);
+  }, [open, embedded, refreshReviews, refreshPendingWeeks, role]);
 
   // Pop up once, right after sign-in.
   useEffect(() => {
@@ -1182,14 +1186,6 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
       return;
     }
     push('user', option.label);
-    if (action.kind === 'review-notification') {
-      void setReviewRead(action.review.id, true);
-      later(() => push('bot', '', [
-        ...(action.to ? [{ id: 'review-sheet', label: 'Open timesheet', icon: Clock, action: { kind: 'nav', to: action.to } } satisfies Option] : []),
-        BACK,
-      ], { card: { kind: 'review', review: action.review } }));
-      return;
-    }
     if (action.kind === 'leave') {
       leaveAction(action.step);
       return;
@@ -1480,7 +1476,7 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
               )}
               {role !== 'associate' && (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 ring-1 ring-white/20">
-                  <CheckSquare className="h-3.5 w-3.5" /> {counts.approvals} timesheet {counts.approvals === 1 ? 'entry' : 'entries'} to review
+                  <CheckSquare className="h-3.5 w-3.5" /> {role === 'manager' ? pendingWeeksLabel(counts.approvals) : `${counts.approvals} timesheet ${counts.approvals === 1 ? 'entry' : 'entries'} to review`}
                 </span>
               )}
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 ring-1 ring-white/20">
@@ -1507,7 +1503,15 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
               {botAvatar}
               <div className="min-w-0 flex-1">
                 <div className={cn('relative w-fit max-w-full', m.tone === 'success' && 'pop-bounce')}>
-                  {m.card?.kind === 'review' ? <ReviewCard review={m.card.review} /> : <p
+                  {m.card?.kind === 'weekly-reviews' ? (
+                    <div className="space-y-2">
+                      {m.text && <p className="text-sm text-slate-700">{m.text}</p>}
+                      {m.card.pendingApprovals && <PendingApprovalCards weeks={pendingWeeks}
+                        onReview={(to) => choose({ id: to, label: 'Review Timesheet', action: { kind: 'nav', to } })} />}
+                      {reviews.length > 0 && <WeeklyReviewCards reviews={reviews} timesheets={timesheets.filter((sheet) => sheet.employeeId === user.id)}
+                        projectName={projectName} canOpenTimesheet={role === 'associate'} setRead={setReviewRead} />}
+                    </div>
+                  ) : <p
                     className={cn(
                       'whitespace-pre-line rounded-2xl rounded-tl-md shadow-sm ring-1',
                       m.tone === 'success' ? 'bg-emerald-50 text-emerald-900 ring-emerald-200' : 'bg-white text-slate-700 ring-slate-200/80',
@@ -1523,7 +1527,7 @@ export function AssistantWidget({ role, embedded = false }: { role: Role; embedd
                 {m.card?.kind === 'summary' && <SummaryCard card={m.card} />}
                 {m.card?.kind === 'list' && <ListCard card={m.card} />}
                 {renderOptions(m)}
-                {m.card?.kind !== 'review' && <span className="mt-1 block text-[10px] text-slate-400">{timeLabel(m.at)}</span>}
+                {m.card?.kind !== 'weekly-reviews' && <span className="mt-1 block text-[10px] text-slate-400">{timeLabel(m.at)}</span>}
               </div>
             </div>
           ),
@@ -1736,28 +1740,6 @@ function WeekCard({ card }: { card: Extract<Card, { kind: 'week' }> }) {
         </ul>
       )}
     </div>
-  );
-}
-
-function ReviewCard({ review }: { review: TimesheetReviewNotification }) {
-  const approved = review.status === 'approved';
-  const Icon = approved ? CircleCheck : CircleX;
-  return (
-    <article className="max-w-sm rounded-2xl rounded-tl-md bg-white px-3.5 py-3 text-sm shadow-sm ring-1 ring-slate-200/80">
-      <h3 className="flex items-center gap-2 font-bold text-slate-900">
-        <Icon className={cn('h-4 w-4 shrink-0', approved ? 'text-emerald-600' : 'text-rose-600')} aria-hidden />
-        {approved ? 'Timesheet approved' : 'Timesheet rejected'}
-      </h3>
-      <p className="mt-2 break-words font-semibold text-slate-800">{review.projectName}</p>
-      <p className="mt-0.5 text-xs text-slate-600">{formatWeekRange(review.weekStart)}</p>
-      {review.comment?.trim() && (
-        <div className="mt-2 rounded-lg bg-slate-50 px-2.5 py-2 text-xs text-slate-700">
-          <p className="font-medium text-slate-600">Reviewer comment</p>
-          <p className="mt-0.5 whitespace-pre-wrap break-words">{review.comment}</p>
-        </div>
-      )}
-      <time dateTime={review.at} className="mt-2 block text-[11px] text-slate-500">{formatDateTime(review.at)}</time>
-    </article>
   );
 }
 

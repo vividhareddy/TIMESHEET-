@@ -297,6 +297,7 @@ export const workflowRoutes = [
     if (body.action !== 'approved' && !comment) throw badRequest('A comment is required.', { comment: 'A comment is required.' });
     // Validate everything first so the batch is all-or-nothing.
     const targets = body.items.map(({ timesheetId, projectId }) => {
+      if (!projectId) throw badRequest('The mock API only supports project review.');
       const { ts, entry } = findEntry(timesheetId, projectId);
       assertCanApprove(req.user!, projectId);
       if (entry.status !== 'pending') throw conflict('One or more entries are no longer pending. Refresh and try again.');

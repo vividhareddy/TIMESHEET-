@@ -1,8 +1,34 @@
-import type { Timesheet } from '@/types';
+import type { ManualActivityEntry, Timesheet, TimesheetEntry } from '@/types';
 import type { SaveTimesheetRequest, TimesheetQuery } from '@/types/api';
 import { apiClient, unwrap } from './api';
 
+export type { ManualActivityEntry, ManualActivityKind, TrainingSource } from '@/types';
+export type ActivityTimesheet = Omit<Timesheet, 'entries'> & {
+  entries: ((TimesheetEntry & { activityKind: 'project'; entryId: string }) | ManualActivityEntry)[];
+};
+export type ActivityTimesheetRequest = Omit<SaveTimesheetRequest, 'entries'> & {
+  activities: true;
+  entries: (TimesheetEntry | ManualActivityEntry)[];
+  removedEntryIds: string[];
+};
+
 export const timesheetService = {
+  activityAccess: () => unwrap(apiClient.get<{ enabled: boolean }>('/timesheets/me/activity-access')),
+  activityList: (weekStart: string) => unwrap(apiClient.get<ActivityTimesheet[]>('/timesheets', { params: { weekStart, activities: '1' } })),
+  saveActivities: ({ entries, ...body }: ActivityTimesheetRequest, submit: boolean) => {
+    const payload = {
+      ...body,
+      entries: entries.map((entry) => {
+        const { hours, entryTypes } = entry;
+        if (entry.projectId !== undefined) return { projectId: entry.projectId, hours, entryTypes, tasks: entry.tasks };
+        const { activityKind, entryId, name, description, trainingSource } = entry;
+        return { activityKind, entryId, name, description, trainingSource, hours, entryTypes };
+      }),
+    };
+    return submit
+      ? unwrap(apiClient.post<ActivityTimesheet>('/timesheets/me/submit', payload))
+      : unwrap(apiClient.put<ActivityTimesheet>('/timesheets/me/draft', payload));
+  },
   /** GET /timesheets — own timesheets for associates; scoped by role for managers/admins. */
   list: (params?: TimesheetQuery) => unwrap(apiClient.get<Timesheet[]>('/timesheets', { params })),
   /** GET /timesheets/:id */
