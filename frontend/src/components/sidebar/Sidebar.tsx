@@ -6,7 +6,6 @@ import { useReferenceData } from '@/hooks/useLookups';
 import { IS_MOCK_MODE } from '@/services';
 import { useLmsLauncher } from '@/hooks/useLmsLauncher';
 import { useNotifications } from '@/hooks/useNotifications';
-import { useAppData } from '@/context/AppDataContext';
 import { WaverlyLogo } from '@/components/common/Logo';
 import { cn } from '@/utils/format';
 
@@ -18,7 +17,6 @@ interface SidebarProps {
 
 export function Sidebar({ role, open, onClose }: SidebarProps) {
   const { counts } = useNotifications();
-  const { settings } = useAppData();
   const ref = useReferenceData();
 
   return (
@@ -32,11 +30,8 @@ export function Sidebar({ role, open, onClose }: SidebarProps) {
       >
         <div className="flex h-16 items-center justify-between gap-2 border-b border-sidebar-border px-5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <WaverlyLogo className="h-8" imgClassName="h-4" />
-            <div className="min-w-0 leading-tight">
-              <p className="truncate text-sm font-semibold text-white">TimeTrack Pro</p>
-              <p className="truncate text-[11px] text-sidebar-muted">{settings.organisationName}</p>
-            </div>
+            <WaverlyLogo className="h-9" imgClassName="h-5" />
+            <p className="truncate text-sm font-semibold text-white">Waverly</p>
           </div>
           <button onClick={onClose} className="rounded p-1 text-sidebar-muted hover:bg-sidebar-hover hover:text-white lg:hidden" aria-label="Close menu">
             <X className="h-5 w-5" />

@@ -52,6 +52,7 @@ export const NAVIGATION: Record<Role, NavItem[]> = {
   manager: [
     { label: 'Dashboard', path: '/manager/dashboard', icon: LayoutDashboard },
     { label: 'My Team', path: '/manager/team', icon: Users },
+    { label: 'Timesheet Tracker', path: '/manager/timesheets', icon: ClipboardList },
     { label: 'Project Allocation', path: '/manager/allocation', icon: Network },
     { label: 'Timesheet Approvals', path: '/manager/approvals', icon: CheckSquare, badgeKey: 'approvals' },
     { label: 'Overtime Approvals', path: '/manager/overtime', icon: Timer, badgeKey: 'overtime' },

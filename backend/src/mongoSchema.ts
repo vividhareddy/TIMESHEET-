@@ -11,6 +11,7 @@ import {
 } from './models/requests.js';
 import { WorkProgressModel, workProgressValidator } from './models/workProgress.js';
 import { TimesheetNotificationRead, timesheetNotificationReadValidator } from './models/timesheetNotificationRead.js';
+import { TimesheetReminderModel, timesheetReminderValidator } from './models/timesheetReminder.js';
 import {
   LeaveType, LeaveBalance, LeaveBalanceTransaction,
   leaveTypeValidator, leaveBalanceValidator, leaveBalanceTransactionValidator,
@@ -30,6 +31,7 @@ export const COLLECTIONS: Array<{ model: Model<any>; validator?: Record<string, 
   { model: TimesheetModel, validator: timesheetValidator },
   { model: TimesheetEvent, validator: timesheetEventValidator },
   { model: TimesheetNotificationRead, validator: timesheetNotificationReadValidator },
+  { model: TimesheetReminderModel, validator: timesheetReminderValidator },
   { model: LeaveRequestModel, validator: leaveRequestValidator },
   { model: OvertimeRequestModel, validator: overtimeRequestValidator },
   { model: RevokedToken, validator: revokedTokenValidator },

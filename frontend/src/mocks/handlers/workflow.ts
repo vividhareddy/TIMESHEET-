@@ -253,6 +253,36 @@ export const workflowRoutes = [
       (t) => canSee(scope, t.employeeId) && (!req.query.employeeId || t.employeeId === req.query.employeeId) && (!req.query.weekStart || t.weekStart === req.query.weekStart),
     );
   }),
+  // Order matters: /timesheets/reminders and /timesheets/remind must be listed before /timesheets/:id.
+  route('GET', '/timesheets/reminders', (req) => {
+    const weekStart = startOfWeek(req.query.weekStart || currentWeekStart());
+    const scope = visibleEmployeeIds(req.user!);
+    const rows = db().timesheetReminders.filter((r) => r.weekStart === weekStart && canSee(scope, r.employeeId));
+    const latest = new Map<string, (typeof rows)[number]>();
+    for (const r of [...rows].sort((a, b) => b.sentAt.localeCompare(a.sentAt))) if (!latest.has(r.employeeId)) latest.set(r.employeeId, r);
+    return [...latest.values()].map(({ id: _id, ...rest }) => rest);
+  }),
+  route('POST', '/timesheets/remind', (req) => {
+    const user = req.user!;
+    const employeeId = String(req.body?.employeeId ?? '');
+    const weekStartInput = String(req.body?.weekStart ?? '');
+    if (!employeeId || !weekStartInput) throw badRequest('Provide an employee and week.');
+    const weekStart = startOfWeek(weekStartInput);
+    if (!canSee(visibleEmployeeIds(user), employeeId)) throw forbidden('You do not have permission to remind this employee.');
+    const employee = employeeOf(employeeId);
+    if (employee.systemRole !== 'associate') throw badRequest('Only associates submit personal timesheets.');
+    if (employee.status !== 'active') throw badRequest('This employee is inactive.');
+    const existing = db().timesheets.find((t) => t.employeeId === employeeId && t.weekStart === weekStart);
+    if (existing?.entries.some((e) => e.status !== 'draft')) throw conflict('This employee has already submitted this week’s timesheet.');
+    const last = db().timesheetReminders
+      .filter((r) => r.employeeId === employeeId && r.weekStart === weekStart)
+      .sort((a, b) => b.sentAt.localeCompare(a.sentAt))[0];
+    if (last && Date.now() - new Date(last.sentAt).getTime() < 24 * 60 * 60 * 1000) throw conflict('A reminder was already sent to this employee today.');
+    const reminder = { id: newId('rem'), employeeId, weekStart, sentAt: nowIso(), sentBy: user.id };
+    db().timesheetReminders.push(reminder);
+    const { id: _id, ...rest } = reminder;
+    return rest;
+  }, { roles: ['admin', 'manager'] }),
   route('GET', '/timesheets/:id', (req) => {
     const ts = findTimesheet(req.params.id);
     if (!canSee(visibleEmployeeIds(req.user!), ts.employeeId)) throw forbidden();

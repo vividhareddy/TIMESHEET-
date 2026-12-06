@@ -32,6 +32,7 @@ import { MySubmissionsPage } from '@/pages/associate/MySubmissionsPage';
 
 import { ManagerDashboard } from '@/pages/manager/ManagerDashboard';
 import { MyTeamPage } from '@/pages/manager/MyTeamPage';
+import { ManagerTimesheetsPage } from '@/pages/manager/ManagerTimesheetsPage';
 import { ProjectAllocationPage } from '@/pages/manager/ProjectAllocationPage';
 import { TimesheetApprovalsPage } from '@/pages/manager/TimesheetApprovalsPage';
 import { OvertimeApprovalsPage } from '@/pages/manager/OvertimeApprovalsPage';
@@ -163,6 +164,7 @@ export function AppRoutes() {
         <Route index element={<Navigate to="dashboard" replace />} />
         <Route path="dashboard" element={<ManagerDashboard />} />
         <Route path="team" element={<MyTeamPage />} />
+        <Route path="timesheets" element={<ManagerTimesheetsPage />} />
         <Route path="allocation" element={<ProjectAllocationPage />} />
         <Route path="approvals" element={<TimesheetApprovalsPage />} />
         <Route path="overtime" element={<OvertimeApprovalsPage />} />

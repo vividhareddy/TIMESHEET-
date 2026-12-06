@@ -4,9 +4,10 @@ import { weeklyReviewPath } from '@/utils/approvalWeeks';
 import { usePendingApprovalWeeks } from '@/context/PendingApprovalWeeksContext';
 import { useAppData } from '@/context/AppDataContext';
 import { useCurrentUser, useLookups, useManagedProjects } from '@/hooks/useLookups';
+import { useTeam } from '@/hooks/useTeam';
 import { addDays, currentWeekStart, formatDate, formatShort, formatWeekRange, todayISO, weeksBack } from '@/utils/date';
 import { formatHours, sum } from '@/utils/format';
-import { activeAllocationsOn, entryTotal } from '@/utils/timesheet';
+import { activeAllocationsOn, deriveTimesheetStatus, entryTotal } from '@/utils/timesheet';
 import { Alert, PageHeader, PersonCell, ProjectDot } from '@/components/common/Misc';
 import { SummaryStats } from '@/components/common/SummaryStats';
 import { useApiQuery } from '@/hooks/useApiQuery';
@@ -21,6 +22,7 @@ export function ManagerDashboard() {
   const { weeks: pendingWeeks } = usePendingApprovalWeeks();
   const navigate = useNavigate();
   const projects = useManagedProjects();
+  const { team } = useTeam();
   const { timesheets, allocations, overtime } = useAppData();
   const summary = useApiQuery(() => reportService.managerDashboard(), [timesheets, allocations, overtime]);
   const { employeeName } = useLookups();
@@ -41,6 +43,11 @@ export function ManagerDashboard() {
       people: active.filter((a) => a.projectId === p.id).length,
     };
   });
+
+  // Only associates have a personal timesheet requirement — admins/managers never appear in the team list.
+  const teamAssociates = team.filter((e) => e.systemRole === 'associate' && e.status === 'active');
+  const lastWeekStatus = teamAssociates.map((e) => ({ emp: e, status: deriveTimesheetStatus(timesheets.find((t) => t.employeeId === e.id && t.weekStart === lastWeek)) }));
+  const submittedCount = lastWeekStatus.filter((s) => !['not_started', 'draft'].includes(s.status)).length;
 
   const trend = weeksBack(6, lastWeek)
     .reverse()
@@ -100,6 +107,25 @@ export function ManagerDashboard() {
             ))}
             {!pendingWeeks?.length && <li className="px-5 py-6 text-sm text-slate-500">{pendingWeeks ? 'No pending approvals.' : 'Pending timesheets are unavailable.'}</li>}
           </ul>
+        </Card>
+
+        <Card>
+          <CardHeader title="Last week's submissions" description={formatWeekRange(lastWeek)} actions={<Link to="/manager/timesheets" className="text-xs font-medium text-brand-600 hover:text-brand-700">Timesheet Tracker</Link>} />
+          <CardBody>
+            <div className="mb-4 flex items-end justify-between">
+              <p className="text-2xl font-semibold text-slate-900">{submittedCount}<span className="text-base font-normal text-slate-400"> / {teamAssociates.length}</span></p>
+              <p className="text-xs text-slate-500">timesheets submitted</p>
+            </div>
+            {teamAssociates.length === 0 && <p className="text-sm text-slate-500">No team members yet.</p>}
+            <ul className="divide-y divide-slate-100">
+              {lastWeekStatus.map(({ emp, status }) => (
+                <li key={emp.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                  <span className="truncate text-slate-700">{emp.name}</span>
+                  <StatusBadge status={status} />
+                </li>
+              ))}
+            </ul>
+          </CardBody>
         </Card>
 
         <Card className="xl:col-span-2">

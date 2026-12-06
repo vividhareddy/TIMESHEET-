@@ -58,8 +58,8 @@ export function ProgressBar({ value, max = 100, tone = 'blue', className }: { va
   );
 }
 
-export function ProjectDot({ color }: { color: string }) {
-  return <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: color }} />;
+export function ProjectDot({ color, className }: { color: string; className?: string }) {
+  return <span className={cn('inline-block h-2.5 w-2.5 shrink-0 rounded-sm', className)} style={{ backgroundColor: color }} />;
 }
 
 interface SegmentedProps<T extends string> {

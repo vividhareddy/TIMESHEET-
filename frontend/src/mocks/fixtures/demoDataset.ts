@@ -298,6 +298,7 @@ export function buildSampleDatabase(): MockDatabase {
     allocations: seedAllocations.map((x) => ({ ...x })),
     calendars,
     timesheets,
+    timesheetReminders: [],
     leaves,
     leaveTypes,
     leaveBalances: [],

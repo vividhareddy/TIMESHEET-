@@ -77,10 +77,6 @@ function BrandPanel() {
 
       <div className="relative flex items-center gap-3">
         <WaverlyLogo className="h-11" imgClassName="h-6 sm:h-7" />
-        <div className="leading-tight">
-          <p className="text-lg font-semibold text-white">TimeTrack Pro</p>
-          <p className="text-xs text-sidebar-muted">Project timesheets &amp; resource management</p>
-        </div>
       </div>
 
       <div className="relative mt-8 lg:mt-0">

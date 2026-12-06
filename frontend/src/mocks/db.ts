@@ -47,6 +47,7 @@ export function emptyDatabase(): MockDatabase {
     allocations: [],
     calendars: [],
     timesheets: [],
+    timesheetReminders: [],
     leaves: [],
     leaveTypes: [],
     leaveBalances: [],

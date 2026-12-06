@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
-import { Download, Eye, RotateCcw } from 'lucide-react';
+import { Bell, Download, Eye, RotateCcw } from 'lucide-react';
 import type { Employee, ISODate, Timesheet, TimesheetStatus } from '@/types';
 import { useAppData } from '@/context/AppDataContext';
 import { useLookups, useReferenceData } from '@/hooks/useLookups';
 import { useTableState } from '@/hooks/useTableState';
 import { useAsyncAction } from '@/hooks/useAsyncAction';
-import { addDays, currentWeekStart, formatWeekRange, weeksBack } from '@/utils/date';
+import { useApiQuery } from '@/hooks/useApiQuery';
+import { timesheetService } from '@/services';
+import { addDays, currentWeekStart, formatDateTime, formatWeekRange, weeksBack } from '@/utils/date';
 import { cn, downloadCsv, formatHours, sum } from '@/utils/format';
 import { allocationsForWeek, deriveTimesheetStatus, expectedWeekHours, timesheetEntries, timesheetTotal } from '@/utils/timesheet';
 import { PageHeader, PersonCell, ProgressBar, ProjectDot } from '@/components/common/Misc';
@@ -30,21 +32,26 @@ interface Row {
   entries: number;
 }
 
+const NOT_SUBMITTED: TimesheetStatus[] = ['not_started', 'draft'];
+const PENDING_APPROVAL: TimesheetStatus[] = ['submitted', 'partially_approved'];
+const REJECTED_RETURNED: TimesheetStatus[] = ['rejected', 'returned'];
 
 export function AdminTimesheetsPage() {
-  const { timesheets, employees, allocations, leaves, projects, reopenTimesheet } = useAppData();
+  const { timesheets, employees, allocations, leaves, projects, settings, reopenTimesheet } = useAppData();
   const { calendarOf, project } = useLookups();
   const ref = useReferenceData();
   const { busy, run } = useAsyncAction();
-  const weeks = weeksBack(8, currentWeekStart());
+  const weeks = useMemo(() => weeksBack(8, currentWeekStart()), []);
   const [week, setWeek] = useState<string>(addDays(currentWeekStart(), -7));
   const [employeeFilter, setEmployeeFilter] = useState('all');
   const [projectFilter, setProjectFilter] = useState('all');
   const [status, setStatus] = useState('all');
   const [viewing, setViewing] = useState<Timesheet | null>(null);
   const [reopening, setReopening] = useState<Timesheet | null>(null);
+  const [reminding, setReminding] = useState<Row | null>(null);
 
-  const associates = employees.filter((e) => e.systemRole === 'associate' && e.status === 'active');
+  // Only associates have a personal timesheet requirement — admins/managers are excluded from this count.
+  const associates = useMemo(() => employees.filter((e) => e.systemRole === 'associate' && e.status === 'active'), [employees]);
 
   const rows = useMemo<Row[]>(() => {
     const selectedWeeks = week === 'all' ? weeks : [week];
@@ -76,6 +83,14 @@ export function AdminTimesheetsPage() {
     );
   }, [week, weeks, associates, allocations, timesheets, leaves, calendarOf, employeeFilter, status, projectFilter]);
 
+  // Reminders already sent for the weeks currently shown, so the "remind" action can be disabled/labelled per row.
+  const reminderWeeks = useMemo(() => [...new Set(rows.map((r) => r.weekStart))], [rows]);
+  const remindersQuery = useApiQuery(async () => {
+    const lists = await Promise.all(reminderWeeks.map((w) => timesheetService.reminders(w)));
+    return new Map(lists.flat().map((r) => [`${r.employeeId}|${r.weekStart}`, r] as const));
+  }, [reminderWeeks]);
+  const { run: runRemind, busy: reminderBusy } = useAsyncAction();
+
   const table = useTableState(rows, {
     searchText: (r) => r.employee.name,
     accessors: { employee: (r) => r.employee.name, week: (r) => r.weekStart, actual: (r) => r.actual, variance: (r) => r.actual - r.expected },
@@ -89,10 +104,11 @@ export function AdminTimesheetsPage() {
       key: 'projects',
       header: 'Work activities',
       hideOnTablet: true,
+      className: 'min-w-[180px]',
       render: (r) => (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-x-3 gap-y-1">
           {(r.timesheet?.entries.map((e) => e.projectId) ?? allocationsForWeek(allocations, r.employee.id, r.weekStart).map((a) => a.projectId)).map((pid) => (
-            <span key={pid} className="inline-flex items-center gap-1 text-xs text-slate-600"><ProjectDot color={project(pid)?.color ?? '#94a3b8'} />{project(pid)?.name}</span>
+            <span key={pid} className="inline-flex items-start gap-1 whitespace-nowrap text-xs text-slate-600"><ProjectDot className="mt-0.5" color={project(pid)?.color ?? '#94a3b8'} />{project(pid)?.name}</span>
           ))}
           {r.timesheet?.activities?.map((entry) => (
             <span key={entry.entryId} className="inline-flex items-center gap-1 text-xs text-slate-600">
@@ -130,44 +146,63 @@ export function AdminTimesheetsPage() {
     },
     { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
     {
+      key: 'lastSubmitted',
+      header: 'Last submitted',
+      hideOnTablet: true,
+      render: (r) => <span className="whitespace-nowrap text-xs text-slate-500">{r.timesheet?.submittedAt ? formatDateTime(r.timesheet.submittedAt) : '—'}</span>,
+    },
+    {
       key: 'actions',
       header: <span className="sr-only">Actions</span>,
       align: 'right',
-      render: (r) => (
-        <div className="flex justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
-          <IconButton icon={Eye} label="View timesheet" disabled={!r.timesheet} onClick={() => r.timesheet && setViewing(r.timesheet)} />
-          <IconButton
-            icon={RotateCcw}
-            label="Reopen timesheet"
-            tone="warning"
-            disabled={!r.timesheet || r.status === 'draft' || r.status === 'returned'}
-            onClick={() => r.timesheet && setReopening(r.timesheet)}
-          />
-        </div>
-      ),
+      render: (r) => {
+        const reminder = remindersQuery.data?.get(`${r.employee.id}|${r.weekStart}`);
+        return (
+          <div className="flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
+            {NOT_SUBMITTED.includes(r.status) && (
+              <IconButton
+                icon={Bell}
+                label={reminder ? `Last reminded ${formatDateTime(reminder.sentAt)} — send another` : 'Send reminder'}
+                tone={reminder ? 'default' : 'warning'}
+                onClick={() => setReminding(r)}
+              />
+            )}
+            <IconButton icon={Eye} label="View timesheet" disabled={!r.timesheet} onClick={() => r.timesheet && setViewing(r.timesheet)} />
+            <IconButton
+              icon={RotateCcw}
+              label="Reopen timesheet"
+              tone="warning"
+              disabled={!r.timesheet || r.status === 'draft' || r.status === 'returned'}
+              onClick={() => r.timesheet && setReopening(r.timesheet)}
+            />
+          </div>
+        );
+      },
     },
   ];
 
   const summary = {
     total: rows.length,
-    submitted: rows.filter((r) => !['not_started', 'draft'].includes(r.status)).length,
+    submitted: rows.filter((r) => !NOT_SUBMITTED.includes(r.status)).length,
+    notSubmitted: rows.filter((r) => NOT_SUBMITTED.includes(r.status)).length,
+    pendingApproval: rows.filter((r) => PENDING_APPROVAL.includes(r.status)).length,
     approved: rows.filter((r) => r.status === 'approved').length,
-    missing: rows.filter((r) => ['not_started', 'draft'].includes(r.status)).length,
+    rejectedReturned: rows.filter((r) => REJECTED_RETURNED.includes(r.status)).length,
   };
 
   return (
     <div>
       <PageHeader
         title="Timesheets"
-        description="Consolidated weekly timesheets across all employees and projects."
+        description={`Consolidated weekly timesheets across all employees and projects. Submission deadline: ${settings.submissionDeadline || 'not set'}.`}
         actions={
           <Button
             variant="secondary"
             icon={Download}
             onClick={() =>
               downloadCsv('timesheets.csv', [
-                ['Employee', 'Week', 'Allocated', 'Actual', 'Expected', 'Status', 'Approved entries', 'Total entries'],
-                ...table.rows.map((r) => [r.employee.name, r.weekStart, r.allocated, r.actual, r.expected, r.status, r.approved, r.entries]),
+                ['Employee', 'Week', 'Allocated', 'Actual', 'Expected', 'Status', 'Approved entries', 'Total entries', 'Last submitted'],
+                ...table.rows.map((r) => [r.employee.name, r.weekStart, r.allocated, r.actual, r.expected, r.status, r.approved, r.entries, r.timesheet?.submittedAt ? formatDateTime(r.timesheet.submittedAt) : '']),
               ])
             }
           >
@@ -176,12 +211,14 @@ export function AdminTimesheetsPage() {
         }
       />
 
-      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         {[
-          ['Timesheets', summary.total],
+          ['Total employees', summary.total],
           ['Submitted', summary.submitted],
-          ['Fully approved', summary.approved],
-          ['Not submitted', summary.missing],
+          ['Not submitted', summary.notSubmitted],
+          ['Pending approval', summary.pendingApproval],
+          ['Approved', summary.approved],
+          ['Rejected / returned', summary.rejectedReturned],
         ].map(([l, v]) => (
           <div key={l} className="rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-card">
             <p className="text-xs text-slate-500">{l}</p>
@@ -231,6 +268,25 @@ export function AdminTimesheetsPage() {
           if (!reopening) return;
           const ok = await run(() => reopenTimesheet(reopening.id, reason), { title: 'Timesheet reopened', message: 'The employee can now edit and resubmit.' });
           if (ok) setReopening(null);
+        }}
+      />
+      <ConfirmDialog
+        open={!!reminding}
+        title="Send reminder?"
+        confirmLabel="Send reminder"
+        busy={reminderBusy}
+        message={reminding ? `${reminding.employee.name} has not submitted their timesheet for ${formatWeekRange(reminding.weekStart)}. They'll see this as a notification.` : ''}
+        onCancel={() => setReminding(null)}
+        onConfirm={async () => {
+          if (!reminding) return;
+          const ok = await runRemind(
+            () => timesheetService.remind({ employeeId: reminding.employee.id, weekStart: reminding.weekStart }),
+            { title: 'Reminder sent', message: `${reminding.employee.name} has been notified.` },
+          );
+          if (ok) {
+            setReminding(null);
+            remindersQuery.reload();
+          }
         }}
       />
     </div>

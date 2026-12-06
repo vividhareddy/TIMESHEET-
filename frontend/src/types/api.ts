@@ -123,6 +123,19 @@ export interface SaveTimesheetRequest {
   overtimeProjectChoice?: Record<number, string>;
 }
 
+export interface RemindSubmissionRequest {
+  employeeId: string;
+  weekStart: ISODate;
+}
+
+/** The latest nudge sent to one employee for one week's still-outstanding timesheet. */
+export interface SubmissionReminder {
+  employeeId: string;
+  weekStart: ISODate;
+  sentAt: string;
+  sentBy: string;
+}
+
 // --------------------------------------------------------------- approvals
 
 export type ReviewAction = 'approved' | 'rejected' | 'returned';

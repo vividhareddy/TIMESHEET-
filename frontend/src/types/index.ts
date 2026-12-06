@@ -376,7 +376,8 @@ export interface TimesheetReviewNotification {
   id: string;
   projectName: string;
   weekStart: ISODate;
-  status: 'approved' | 'rejected';
+  /** 'reminder' = a manager/admin nudge to submit a still-outstanding week (not a review decision). */
+  status: 'approved' | 'rejected' | 'reminder';
   at: string;
   comment: string | null;
   read: boolean;

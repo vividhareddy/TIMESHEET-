@@ -72,10 +72,12 @@ export function useNotifications() {
 
   const reviewItems = useMemo<Notification[]>(() => reviews.map((review) => ({
     id: `review-${review.id}`,
-    title: `${review.projectName} hours ${review.status} — ${formatWeekRange(review.weekStart)}`,
-    description: [formatDateTime(review.at), review.comment].filter(Boolean).join(' · '),
+    title: review.status === 'reminder'
+      ? `Reminder: submit your timesheet for ${formatWeekRange(review.weekStart)}`
+      : `${review.projectName} hours ${review.status} — ${formatWeekRange(review.weekStart)}`,
+    description: review.status === 'reminder' ? 'A manager or administrator asked you to submit this week’s timesheet.' : [formatDateTime(review.at), review.comment].filter(Boolean).join(' · '),
     to: role === 'associate' ? `/associate/timesheet?week=${review.weekStart}` : '',
-    tone: review.status === 'approved' ? 'success' : 'danger',
+    tone: review.status === 'approved' ? 'success' : review.status === 'reminder' ? 'warning' : 'danger',
     review,
   })), [reviews, role]);
 

@@ -21,9 +21,11 @@ import {
   isProjectWorkEntry, type EntryLean, type Timesheet, type TimesheetEntry,
   type TimesheetTask, type Tx, type WorkActivityTimesheet, type WorkActivityTimesheetLean, type WorkActivityEntryLean,
 } from '../data.js';
+import { EmployeeModel } from '../models/employee.js';
 import { Project } from '../models/project.js';
 import { OvertimeRequestModel } from '../models/requests.js';
 import { TimesheetEvent, TimesheetModel, type EVENT_ACTIONS } from '../models/timesheet.js';
+import { TimesheetReminderModel } from '../models/timesheetReminder.js';
 import { canSee, directReportIds, managedProjectIds, visibleEmployeeIds } from '../scope.js';
 import { readPolicy, readSettings, type OvertimePolicy } from './organisation.js';
 import { addDays, currentWeekStart, startOfWeek, sum, weekDates } from '../lib/dates.js';
@@ -538,6 +540,52 @@ timesheetsRouter.put('/me/draft', requireRole('associate'), async (req, res) => 
 
 timesheetsRouter.post('/me/submit', requireRole('associate'), async (req, res) => {
   res.json(await saveOwnTimesheet(currentUser(res), req.body, true));
+});
+
+/** GET /api/timesheets/reminders?weekStart= — latest reminder per employee for that week, scoped to what the caller may see. */
+timesheetsRouter.get('/reminders', async (req, res) => {
+  const user = currentUser(res);
+  const weekStartInput = str(req.query.weekStart);
+  if (!isISODate(weekStartInput)) throw new HttpError(400, 'weekStart must be a date (YYYY-MM-DD).');
+  const weekStart = startOfWeek(weekStartInput);
+  const scope = await visibleEmployeeIds(user);
+  const filter: Record<string, unknown> = { organisationId: user.organisationId, weekStart };
+  if (scope !== 'all') filter.employeeId = { $in: [...scope] };
+  const rows = await TimesheetReminderModel.find(filter)
+    .sort({ sentAt: -1 })
+    .lean<Array<{ employeeId: string; weekStart: string; sentAt: Date; sentBy: string }>>();
+  const latest = new Map<string, { employeeId: string; weekStart: string; sentAt: string; sentBy: string }>();
+  for (const r of rows) if (!latest.has(r.employeeId)) latest.set(r.employeeId, { employeeId: r.employeeId, weekStart: r.weekStart, sentAt: r.sentAt.toISOString(), sentBy: r.sentBy });
+  res.json([...latest.values()]);
+});
+
+/** POST /api/timesheets/remind — admin/manager nudges an employee who has not yet submitted a given week. */
+timesheetsRouter.post('/remind', requireRole('admin', 'manager'), async (req, res) => {
+  const user = currentUser(res);
+  const employeeId = str(req.body?.employeeId);
+  const weekStartInput = str(req.body?.weekStart);
+  if (!isUuid(employeeId)) throw new HttpError(400, 'Select an employee.');
+  if (!isISODate(weekStartInput)) throw new HttpError(400, 'Provide a valid week.');
+  const weekStart = startOfWeek(weekStartInput);
+
+  if (!canSee(await visibleEmployeeIds(user), employeeId)) throw new HttpError(403, 'You do not have permission to remind this employee.');
+  const employee = await EmployeeModel.findOne({ organisationId: user.organisationId, _id: employeeId }).select('systemRole status').lean<{ systemRole: string; status: string }>();
+  if (!employee) throw new HttpError(404, 'Employee not found.');
+  if (employee.systemRole !== 'associate') throw new HttpError(400, 'Only associates submit personal timesheets.');
+  if (employee.status !== 'active') throw new HttpError(400, 'This employee is inactive.');
+
+  const existing = await TimesheetModel.findOne({ organisationId: user.organisationId, employeeId, weekStart })
+    .select('entries')
+    .lean<{ entries: Array<{ status: string }> }>();
+  if (existing?.entries.some((e) => e.status !== 'draft')) throw new HttpError(409, 'This employee has already submitted this week’s timesheet.');
+
+  const last = await TimesheetReminderModel.findOne({ organisationId: user.organisationId, employeeId, weekStart }).sort({ sentAt: -1 }).lean<{ sentAt: Date }>();
+  if (last && Date.now() - last.sentAt.getTime() < 24 * 60 * 60 * 1000) {
+    throw new HttpError(409, 'A reminder was already sent to this employee today.');
+  }
+
+  const doc = await TimesheetReminderModel.create({ organisationId: user.organisationId, employeeId, weekStart, sentBy: user.id });
+  res.status(201).json({ employeeId: doc.employeeId, weekStart: doc.weekStart, sentAt: doc.sentAt.toISOString(), sentBy: doc.sentBy });
 });
 
 /** GET /api/timesheets/:id */
