@@ -37,4 +37,15 @@ jobs:
         run: npm run build
 
       - name: Run date utility tests
-        run: npx vitest run tests/dates.test.ts
+        run: |
+          mkdir -p test-results
+          npx vitest run tests/dates.test.ts --reporter=junit --outputFile=test-results/junit.xml
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: timesheet-test-report
+          path: backend/test-results/junit.xml
+          if-no-files-found: warn
+          retention-days: 14
