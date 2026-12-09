@@ -45,3 +45,10 @@ export function datesInMonth(monthStart: string): string[] {
 export const rangesOverlap = (aStart: string, aEnd: string, bStart: string, bEnd: string): boolean => aStart <= bEnd && bStart <= aEnd;
 
 export const sum = (values: number[]): number => Math.round(values.reduce((a, b) => a + b, 0) * 100) / 100;
+
+/** Monday of every week touching [start, end], in order (empty when end < start). */
+export function weekStartsInRange(start: string, end: string): string[] {
+  const weeks: string[] = [];
+  for (let w = startOfWeek(start); w <= end; w = addDays(w, 7)) weeks.push(w);
+  return weeks;
+}

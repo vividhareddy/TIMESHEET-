@@ -11,6 +11,7 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:node": "npm run build && node --test --experimental-test-module-mocks tests/*.test.mjs",
     "migrate:dry-run": "tsx src/scripts/migratePgToMongo.ts --dry-run",
     "migrate": "tsx src/scripts/migratePgToMongo.ts",
     "migrate:verify": "tsx src/scripts/migratePgToMongo.ts --verify",

@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import { config } from '../config.js';
@@ -8,6 +8,7 @@ import { currentUser, requireAuth, revokeToken, signToken } from '../auth.js';
 import { EMAIL_RE, HttpError, assertValid, passwordProblem, str, uniqueViolation } from '../http.js';
 import { EmployeeModel, employeeFromDoc, type EmployeeLean } from '../models/employee.js';
 import { Organisation, SystemFlag } from '../models/organisation.js';
+import { KekaSignInCode } from '../models/requests.js';
 
 /** bcrypt work factor. 12 ≈ a few hundred ms per hash on current hardware. */
 export const BCRYPT_ROUNDS = 12;
@@ -93,8 +94,10 @@ authRouter.get('/setup-status', async (_req, res) => {
 
 const KEKA_COOKIE = 'ts_keka_state';
 const KEKA_COOKIE_PATH = '/api/auth/keka';
-/** One-time codes handed to the frontend after a Keka sign-in, exchanged for the JWT within a minute. */
-const kekaCodes = new Map<string, { token: string; expiresAt: string; employeeId: string; until: number }>();
+/** How long a one-time Keka sign-in code stays valid. Codes live in MongoDB (models/requests.ts → KekaSignInCode)
+ * so the exchange works on any instance behind a load balancer and survives a restart mid-login. */
+const KEKA_CODE_TTL_MS = 60_000;
+const kekaCodeKey = (code: string) => createHash('sha256').update(code).digest('base64url');
 
 function kekaStateCookie(value: string, maxAgeSeconds: number): string {
   const secure = config.publicUrls.api.startsWith('https://') ? '; Secure' : '';
@@ -139,9 +142,7 @@ authRouter.get('/keka/callback', async (req, res) => {
     await EmployeeModel.updateOne({ _id: row._id }, { $set: { lastLoginAt: new Date() } }, { timestamps: false });
     const { token, expiresAt } = signToken(row._id, false);
     const code = randomBytes(32).toString('base64url');
-    const now = Date.now();
-    for (const [key, entry] of kekaCodes) if (entry.until < now) kekaCodes.delete(key);
-    kekaCodes.set(code, { token, expiresAt, employeeId: row._id, until: now + 60_000 });
+    await KekaSignInCode.create({ _id: kekaCodeKey(code), employeeId: row._id, token, tokenExpiresAt: expiresAt, expiresAt: new Date(Date.now() + KEKA_CODE_TTL_MS) });
     res.redirect(302, backToLogin({ keka_code: code }));
   } catch (err) {
     const code = err instanceof KekaSignInError ? err.code : 'keka-failed';
@@ -153,13 +154,17 @@ authRouter.get('/keka/callback', async (req, res) => {
 /** POST /api/auth/keka/exchange — { code } → { token, expiresAt, user }. Each code works once, for one minute. */
 authRouter.post('/keka/exchange', async (req, res) => {
   const code = str(req.body?.code);
-  const entry = code ? kekaCodes.get(code) : undefined;
-  if (code) kekaCodes.delete(code);
-  if (!entry || entry.until < Date.now()) throw new HttpError(401, 'Your Keka sign-in has expired. Please sign in again.');
+  // Atomic consume: only one request — on any instance — can ever receive a given code's token.
+  // The expiry is checked here too, because the TTL monitor only deletes expired documents periodically.
+  const entry = code
+    ? await KekaSignInCode.findOneAndDelete({ _id: kekaCodeKey(code), expiresAt: { $gt: new Date() } })
+      .lean<{ employeeId: string; token: string; tokenExpiresAt: string }>()
+    : null;
+  if (!entry) throw new HttpError(401, 'Your Keka sign-in has expired. Please sign in again.');
   const row = await EmployeeModel.findById(entry.employeeId).lean<EmployeeLean>();
   if (!row) throw new HttpError(401, 'Your Keka sign-in has expired. Please sign in again.');
   if (row.status !== 'active') throw new HttpError(403, 'Your account is inactive. Contact your administrator.');
-  res.json({ token: entry.token, expiresAt: entry.expiresAt, user: employeeFromDoc(row) });
+  res.json({ token: entry.token, expiresAt: entry.tokenExpiresAt, user: employeeFromDoc(row) });
 });
 
 /**

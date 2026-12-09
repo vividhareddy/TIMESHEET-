@@ -29,7 +29,11 @@ import { TimesheetReminderModel } from '../models/timesheetReminder.js';
 import { canSee, directReportIds, managedProjectIds, visibleEmployeeIds } from '../scope.js';
 import { readPolicy, readSettings, type OvertimePolicy } from './organisation.js';
 import { addDays, currentWeekStart, startOfWeek, sum, weekDates } from '../lib/dates.js';
-import { allocationsForWeek, computeOvertime, dailyTotals, entryTotal, expectedWeekHours, halfDayHours, leaveHours } from '../lib/workCalc.js';
+import { allocationsForWeek, computeOvertime, dailyTotals, entryTotal, expectedWeekHours, halfDayHours, leaveHours, type CalendarLike } from '../lib/workCalc.js';
+import {
+  dailyRuleViolation, entryRuleViolation, hoursForEntryTypes, overtimeRuleViolation, preApprovedByProject,
+  type EntryRuleContext, type RuleEntry,
+} from '../lib/timesheetRules.js';
 import { ENTRY_TYPES, TASK_STATUSES, TRAINING_SOURCES, type TrainingSource } from '../models/timesheet.js';
 import { config } from '../config.js';
 import { activitiesEnabled } from '../lib/activityRollout.js';
@@ -146,6 +150,22 @@ async function loadAcceptingProjectIds(org: string, projectIds: string[], tx?: T
     .session(tx ?? null)
     .lean<{ _id: string }[]>();
   return new Set(docs.map((d) => d._id));
+}
+
+/** Overtime weekly maximum and (when required) pre-approval for the week's submitted project entries.
+ * Shared by the employee's submit and the approver's correction so neither can bypass the policy. */
+async function assertOvertimePolicy(
+  session: ClientSession, org: string, employeeId: string, weekStart: string, submitted: RuleEntry[],
+  calendar: CalendarLike | undefined, policy: OvertimePolicy, names: Map<string, string>, overrides?: Record<number, string>,
+): Promise<void> {
+  if (!policy.enabled) return;
+  const accepting = await loadAcceptingProjectIds(org, submitted.map((e) => e.projectId), session);
+  const rows = policy.requirePreApproval
+    ? await OvertimeRequestModel.find({ organisationId: org, employeeId, weekStart, source: 'pre_approval', status: 'approved' })
+      .select('projectId hours').session(session).lean<Array<{ projectId: string; hours: number }>>()
+    : [];
+  const violation = overtimeRuleViolation(submitted, weekStart, calendar, policy, accepting, preApprovedByProject(rows), names, overrides);
+  if (violation) throw new HttpError(400, violation);
 }
 
 /** Keeps auto-flagged overtime records in step with the submitted hours (pending records only).
@@ -301,6 +321,7 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
       // Authoritative half-day value — the client's auto-calculated figure is a preview only; the
       // server recomputes it from the employee's own schedule so the two can never drift apart.
       const halfDay = halfDayHours(user, calendar);
+      const ruleContext: EntryRuleContext = { dates, allocations, projectNames: names, overtimeAccepted: overtimeAcceptance, allowWeekendEntry: settings.allowWeekendEntry };
 
       const seen = new Set<string>();
       const entries: TimesheetEntry[] = projectInputs.map((input) => {
@@ -317,24 +338,11 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
         const tasks = validateTasks(input.tasks, submit && settings.requireDescription).filter(
           (t) => entryTypes[t.day] === 'regular' || entryTypes[t.day] === 'overtime',
         );
-        const hours = validateHours(input.hours, settings.hourIncrement).map((h, i) => {
-          if (entryTypes[i] === 'half_day') return halfDay; // server-computed, never trusts the client's value
-          if (entryTypes[i] === 'leave' || entryTypes[i] === 'holiday') return 0; // tracked separately; no project hours that day
-          return h;
-        });
-        // Project-level overtime acceptance, re-checked on every save (not just once on the frontend) —
-        // it may have changed since an 'overtime' entry was first saved, so this is never trusted as settled.
-        if (entryTypes.some((t, i) => t === 'overtime' && hours[i]! > 0) && !overtimeAcceptance.get(projectId)) {
-          throw new HttpError(400, 'You are not permitted to claim overtime for this project. Please select another work type or contact your Project Manager.');
-        }
-        if (!settings.allowWeekendEntry && (hours[5]! > 0 || hours[6]! > 0)) throw new HttpError(400, 'Weekend entries are not allowed by your organisation.');
-
-        // Hours only on days covered by an allocation to this project.
-        const ranges = allocations.filter((a) => a.projectId === projectId);
-        if (ranges.length) {
-          const outside = dates.findIndex((d, i) => hours[i]! > 0 && !ranges.some((a) => a.startDate <= d && a.endDate >= d));
-          if (outside >= 0) throw new HttpError(400, `${names.get(projectId) ?? 'This project'}: you are not allocated to it on ${dates[outside]}.`);
-        }
+        // Half Day hours are server-computed (never the client's value); Leave / Holiday days hold no project hours.
+        const hours = hoursForEntryTypes(validateHours(input.hours, settings.hourIncrement), entryTypes, halfDay);
+        // Overtime acceptance, weekend policy and allocation dates — the same rules an approver's correction must pass.
+        const violation = entryRuleViolation({ projectId, hours, entryTypes }, ruleContext);
+        if (violation) throw new HttpError(400, violation);
         // Deprecated: no longer written from the client. Old stored text is carried over untouched.
         const { managerComment, originalHours, reviewedBy, reviewedAt, description } = prev ?? {};
         return { projectId, hours, entryTypes, description: description ?? '', tasks, status: prev?.status ?? 'draft', managerComment, originalHours, reviewedBy, reviewedAt } as TimesheetEntry;
@@ -348,12 +356,8 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
         throw new HttpError(400, 'Activity IDs cannot match project entry IDs.');
       }
       const daily = dailyTotals([...entries, ...manual]);
-      if (daily.some((d) => d > 24)) throw new HttpError(400, 'A day cannot exceed 24 hours in total.');
-      const fullLeaveDay = dates.findIndex((d, i) => daily[i]! > 0 && leaves.some((l) => l.date === d && l.duration === 'full'));
-      if (fullLeaveDay >= 0) throw new HttpError(400, `You are on approved full-day leave on ${dates[fullLeaveDay]}, so no hours can be recorded that day.`);
-      const halfDayCap = leaveHours(user, calendar, 'half');
-      const halfLeaveDay = dates.findIndex((d, i) => daily[i]! > halfDayCap && leaves.some((l) => l.date === d && l.duration === 'half'));
-      if (halfLeaveDay >= 0) throw new HttpError(400, `You are on approved half-day leave on ${dates[halfLeaveDay]}, so at most ${halfDayCap}h can be recorded that day.`);
+      const dailyViolation = dailyRuleViolation(daily, dates, leaves, leaveHours(user, calendar, 'half'));
+      if (dailyViolation) throw new HttpError(400, dailyViolation);
 
       const wasSubmitted = [...existing.entries, ...storedManual].some((e) => e.status !== 'draft');
       const overtimeChoice = parseOvertimeChoice(b.overtimeProjectChoice, entries);
@@ -380,27 +384,7 @@ async function saveOwnTimesheet(user: AuthUser, body: unknown, submit: boolean):
         for (const e of editable) e.status = 'pending';
 
         // Overtime policy: weekly maximum and (optionally) mandatory pre-approval.
-        if (policy.enabled) {
-          const submittedEntries = entries.filter((e) => e.status !== 'draft');
-          const acceptingProjectIds = await loadAcceptingProjectIds(org, submittedEntries.map((e) => e.projectId), session);
-          const ot = computeOvertime(submittedEntries, weekStart, calendar, policy, overtimeChoice, acceptingProjectIds);
-          if (ot.total > policy.maxWeeklyOvertime) {
-            throw new HttpError(400, `This week has ${ot.total} h of overtime, above your organisation's weekly maximum of ${policy.maxWeeklyOvertime} h.`);
-          }
-          if (policy.requirePreApproval) {
-            const rows = await OvertimeRequestModel.find({ employeeId: user.id, weekStart, source: 'pre_approval', status: 'approved' })
-              .select('projectId hours')
-              .session(session)
-              .lean<Array<{ projectId: string; hours: number }>>();
-            const approved = new Map<string, number>();
-            for (const r of rows) approved.set(r.projectId, sum([approved.get(r.projectId) ?? 0, r.hours]));
-            for (const [projectId, hours] of Object.entries(ot.byProject)) {
-              if (hours > (approved.get(projectId) ?? 0)) {
-                throw new HttpError(400, `${names.get(projectId) ?? 'A project'} has ${hours} h of overtime this week. Your organisation requires an approved overtime request before submitting it.`);
-              }
-            }
-          }
-        }
+        await assertOvertimePolicy(session, org, user.id, weekStart, entries.filter((e) => e.status !== 'draft'), calendar, policy, names, overtimeChoice);
       }
 
       // Persist the entries in display order. Hours, description and status come from this save;
@@ -497,6 +481,52 @@ async function lockEntriesForReview(session: ClientSession, user: AuthUser, item
     }
     return { timesheet, entry };
   });
+}
+
+/**
+ * Runs the employee-entry domain rules against an approver's corrected hours, inside the review
+ * transaction. Explicit approver exceptions (everything else is enforced exactly as on submit):
+ *  - the weekly minimum ("expected hours") is NOT enforced — a correction may legitimately lower an
+ *    over-claimed week; to ask for more hours the approver returns the entry instead;
+ *  - the employee's day types are fixed: Half Day hours cannot change and Leave / Holiday days stay at 0.
+ */
+async function assertApproverEditAllowed(
+  session: ClientSession, org: string, timesheet: WorkActivityTimesheetLean, entry: EntryLean, hours: number[],
+  settings: Awaited<ReturnType<typeof readSettings>>, policy: OvertimePolicy,
+): Promise<void> {
+  const weekStart = timesheet.weekStart;
+  const weekEnd = addDays(weekStart, 6);
+  const dates = weekDates(weekStart);
+  const employee = (await loadEmployees(org, session)).get(timesheet.employeeId);
+  if (!employee) throw new HttpError(404, 'Timesheet entry not found.');
+  const calendar = (await loadCalendars(org, session)).get(employee.calendarId);
+  const entryTypes = (entry.entryTypes?.length === 7 ? entry.entryTypes : Array(7).fill('regular')) as EntryType[];
+
+  const fixedDay = entryTypes.findIndex((t, i) => (t === 'leave' || t === 'holiday') ? hours[i] !== 0 : t === 'half_day' && hours[i] !== entry.hours[i]);
+  if (fixedDay >= 0) {
+    throw new HttpError(400, `${dates[fixedDay]} is marked as ${entryTypes[fixedDay]!.replace('_', ' ')} by the employee, so its hours cannot be changed. Return the entry if the day type is wrong.`);
+  }
+
+  const allocations = allocationsForWeek(await loadAllocations(org, { from: weekStart, to: weekEnd, employeeIds: [employee.id] }, session), employee.id, weekStart);
+  const names = await projectNames(org, session);
+  const ruleContext: EntryRuleContext = {
+    dates, allocations, projectNames: names, overtimeAccepted: await projectOvertimeAcceptance(org, session), allowWeekendEntry: settings.allowWeekendEntry,
+  };
+  const corrected: RuleEntry = { projectId: entry.projectId, hours, entryTypes };
+  const violation = entryRuleViolation(corrected, ruleContext);
+  if (violation) throw new HttpError(400, violation);
+
+  const others = timesheet.entries.filter((e) => !(isProjectWorkEntry(e) && e.projectId === entry.projectId));
+  const leaves = (await loadApprovedLeaves(org, weekStart, weekEnd, session)).filter((l) => l.employeeId === employee.id);
+  const dailyViolation = dailyRuleViolation(dailyTotals([...others, corrected]), dates, leaves, leaveHours(employee, calendar, 'half'));
+  if (dailyViolation) throw new HttpError(400, dailyViolation);
+
+  const submittedProjects: RuleEntry[] = [
+    ...others.filter((e): e is EntryLean => isProjectWorkEntry(e) && e.status !== 'draft')
+      .map((e) => ({ projectId: e.projectId, hours: e.hours, entryTypes: (e.entryTypes?.length === 7 ? e.entryTypes : Array(7).fill('regular')) as EntryType[] })),
+    corrected,
+  ];
+  await assertOvertimePolicy(session, org, employee.id, weekStart, submittedProjects, calendar, policy, names);
 }
 
 export const timesheetsRouter = Router();
@@ -781,9 +811,7 @@ approvalsRouter.post('/modify', async (req, res) => {
     if (entry.status !== 'pending') throw new HttpError(409, 'Only pending entries can be modified.');
     const mixed = timesheet.entries.filter((e) => !isProjectWorkEntry(e));
     if (mixed.length && !activitiesEnabled()) throw new HttpError(403, 'Activity review is unavailable.');
-    const others = timesheet.entries.filter((e) => e.projectId !== entry.projectId);
-    const daily = dailyTotals([...others, { hours }]);
-    if (daily.some((d) => d > 24)) throw new HttpError(400, 'A day cannot exceed 24 hours in total.');
+    await assertApproverEditAllowed(session, org, timesheet, entry, hours, settings, policy);
     await TimesheetModel.updateOne(
       { _id: timesheet._id, 'entries.projectId': entry.projectId },
       {

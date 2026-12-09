@@ -18,8 +18,8 @@ import { LeaveRequestModel, HALF_SESSIONS, type LEAVE_DURATIONS } from '../model
 import { LeaveType } from '../models/leave.js';
 import { directReportIds, leaveTeammateIds, visibleEmployeeIds } from '../scope.js';
 import { isWorkingDay, leaveHours } from '../lib/workCalc.js';
-import { addDays, sum } from '../lib/dates.js';
-import { applyLeaveBalanceChange, computeAvailable, ensureLeaveBalance } from '../lib/leaveBalance.js';
+import { addDays } from '../lib/dates.js';
+import { applyLeaveBalanceChange, computeAvailable, daysByYear, ensureLeaveBalance } from '../lib/leaveBalance.js';
 
 export const leaveRouter = Router();
 leaveRouter.use(requireAuth);
@@ -110,15 +110,19 @@ leaveRouter.post('/', async (req, res) => {
 
   const hoursPerDay = leaveHours(user, calendar, duration);
   const daysPerDay = duration === 'full' ? 1 : 0.5;
-  const totalDays = sum(workingDates.map(() => daysPerDay));
-  const year = Number(workingDates[0]!.slice(0, 4));
+  // A request crossing New Year is charged to each year's own balance.
+  const perYear = daysByYear(workingDates.map((date) => ({ date, days: daysPerDay })));
   const groupId = randomUUID();
 
   const created = await withTransaction(async (session) => {
-    const balance = await ensureLeaveBalance(user.organisationId, user.id, leaveTypeId, year, session);
-    const availableDays = computeAvailable(balance);
-    if (!leaveType.allowNegativeBalance && availableDays < totalDays) {
-      throw new HttpError(400, `Insufficient leave balance. Available: ${availableDays} day(s), requested: ${totalDays} day(s).`, { leaveTypeId: 'Insufficient balance.' });
+    if (!leaveType.allowNegativeBalance) {
+      for (const [year, days] of perYear) {
+        const availableDays = computeAvailable(await ensureLeaveBalance(user.organisationId, user.id, leaveTypeId, year, session));
+        if (availableDays < days) {
+          const scope = perYear.length > 1 ? ` for ${year}` : '';
+          throw new HttpError(400, `Insufficient leave balance${scope}. Available: ${availableDays} day(s), requested: ${days} day(s).`, { leaveTypeId: 'Insufficient balance.' });
+        }
+      }
     }
 
     let docs;
@@ -143,19 +147,21 @@ leaveRouter.post('/', async (req, res) => {
       throw err;
     }
 
-    await applyLeaveBalanceChange({
-      organisationId: user.organisationId,
-      employeeId: user.id,
-      leaveTypeId,
-      year,
-      field: 'pending',
-      delta: totalDays,
-      type: 'pending_hold',
-      reason: `Leave requested ${startDate}${endDate !== startDate ? ` to ${endDate}` : ''}.`,
-      performedBy: user.id,
-      leaveRequestGroupId: groupId,
-      session,
-    });
+    for (const [year, days] of perYear) {
+      await applyLeaveBalanceChange({
+        organisationId: user.organisationId,
+        employeeId: user.id,
+        leaveTypeId,
+        year,
+        field: 'pending',
+        delta: days,
+        type: 'pending_hold',
+        reason: `Leave requested ${startDate}${endDate !== startDate ? ` to ${endDate}` : ''}.`,
+        performedBy: user.id,
+        leaveRequestGroupId: groupId,
+        session,
+      });
+    }
 
     return docs.map((d) => toLeave(d.toObject() as unknown as LeaveLean));
   });
@@ -191,7 +197,6 @@ leaveRouter.post('/:id/review', requireRole('admin', 'manager'), async (req, res
 
     const group = (await loadGroup(user.organisationId, id, session))!;
     const ids = group.docs.map((d) => d._id);
-    const totalDays = sum(group.docs.map((d) => d.days ?? 1));
     const updateResult = await LeaveRequestModel.updateMany(
       { _id: { $in: ids }, status: 'pending' },
       { $set: { status, reviewerId: user.id, reviewerComment: comment, reviewedAt: new Date() } },
@@ -200,21 +205,14 @@ leaveRouter.post('/:id/review', requireRole('admin', 'manager'), async (req, res
     if (updateResult.modifiedCount !== ids.length) throw new HttpError(409, 'This request has already been reviewed.');
 
     if (group.lead.leaveTypeId) {
-      const year = Number(group.docs[0]!.date.slice(0, 4));
-      if (status === 'approved') {
-        await applyLeaveBalanceChange({
-          organisationId: user.organisationId, employeeId: group.lead.employeeId, leaveTypeId: group.lead.leaveTypeId, year,
-          field: 'pending', delta: -totalDays, type: 'pending_release', reason: 'Leave approved — hold released.', performedBy: user.id, leaveRequestGroupId: group.lead.groupId ?? undefined, session,
-        });
-        await applyLeaveBalanceChange({
-          organisationId: user.organisationId, employeeId: group.lead.employeeId, leaveTypeId: group.lead.leaveTypeId, year,
-          field: 'used', delta: totalDays, type: 'debit', reason: 'Leave approved.', performedBy: user.id, leaveRequestGroupId: group.lead.groupId ?? undefined, session,
-        });
-      } else {
-        await applyLeaveBalanceChange({
-          organisationId: user.organisationId, employeeId: group.lead.employeeId, leaveTypeId: group.lead.leaveTypeId, year,
-          field: 'pending', delta: -totalDays, type: 'pending_release', reason: `Leave rejected: ${comment}`, performedBy: user.id, leaveRequestGroupId: group.lead.groupId ?? undefined, session,
-        });
+      for (const [year, days] of daysByYear(group.docs)) {
+        const base = { organisationId: user.organisationId, employeeId: group.lead.employeeId, leaveTypeId: group.lead.leaveTypeId, year, performedBy: user.id, leaveRequestGroupId: group.lead.groupId ?? undefined, session };
+        if (status === 'approved') {
+          await applyLeaveBalanceChange({ ...base, field: 'pending', delta: -days, type: 'pending_release', reason: 'Leave approved — hold released.' });
+          await applyLeaveBalanceChange({ ...base, field: 'used', delta: days, type: 'debit', reason: 'Leave approved.' });
+        } else {
+          await applyLeaveBalanceChange({ ...base, field: 'pending', delta: -days, type: 'pending_release', reason: `Leave rejected: ${comment}` });
+        }
       }
     }
 
@@ -240,7 +238,6 @@ leaveRouter.post('/:id/cancel', requireRole('admin', 'manager'), async (req, res
 
     const group = (await loadGroup(user.organisationId, id, session))!;
     const ids = group.docs.map((d) => d._id);
-    const totalDays = sum(group.docs.map((d) => d.days ?? 1));
     const updateResult = await LeaveRequestModel.updateMany(
       { _id: { $in: ids }, status: 'approved' },
       { $set: { status: 'cancelled', reviewerId: user.id, reviewerComment: comment, reviewedAt: new Date() } },
@@ -249,11 +246,12 @@ leaveRouter.post('/:id/cancel', requireRole('admin', 'manager'), async (req, res
     if (updateResult.modifiedCount !== ids.length) throw new HttpError(409, 'This request has already changed status.');
 
     if (group.lead.leaveTypeId) {
-      const year = Number(group.docs[0]!.date.slice(0, 4));
-      await applyLeaveBalanceChange({
-        organisationId: user.organisationId, employeeId: group.lead.employeeId, leaveTypeId: group.lead.leaveTypeId, year,
-        field: 'used', delta: -totalDays, type: 'reversal', reason: comment, performedBy: user.id, leaveRequestGroupId: group.lead.groupId ?? undefined, session,
-      });
+      for (const [year, days] of daysByYear(group.docs)) {
+        await applyLeaveBalanceChange({
+          organisationId: user.organisationId, employeeId: group.lead.employeeId, leaveTypeId: group.lead.leaveTypeId, year,
+          field: 'used', delta: -days, type: 'reversal', reason: comment, performedBy: user.id, leaveRequestGroupId: group.lead.groupId ?? undefined, session,
+        });
+      }
     }
 
     const updated = await LeaveRequestModel.find({ _id: { $in: ids } }).session(session).lean<LeaveLean[]>();
@@ -274,15 +272,15 @@ leaveRouter.delete('/:id', async (req, res) => {
 
     const group = (await loadGroup(user.organisationId, id, session))!;
     const ids = group.docs.map((d) => d._id);
-    const totalDays = sum(group.docs.map((d) => d.days ?? 1));
     await LeaveRequestModel.updateMany({ _id: { $in: ids } }, { $set: { status: 'cancelled', reviewedAt: new Date() } }).session(session);
 
     if (group.lead.leaveTypeId) {
-      const year = Number(group.docs[0]!.date.slice(0, 4));
-      await applyLeaveBalanceChange({
-        organisationId: user.organisationId, employeeId: user.id, leaveTypeId: group.lead.leaveTypeId, year,
-        field: 'pending', delta: -totalDays, type: 'pending_release', reason: 'Withdrawn by employee.', performedBy: user.id, leaveRequestGroupId: group.lead.groupId ?? undefined, session,
-      });
+      for (const [year, days] of daysByYear(group.docs)) {
+        await applyLeaveBalanceChange({
+          organisationId: user.organisationId, employeeId: user.id, leaveTypeId: group.lead.leaveTypeId, year,
+          field: 'pending', delta: -days, type: 'pending_release', reason: 'Withdrawn by employee.', performedBy: user.id, leaveRequestGroupId: group.lead.groupId ?? undefined, session,
+        });
+      }
     }
   });
   res.status(204).end();

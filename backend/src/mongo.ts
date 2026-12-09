@@ -18,7 +18,7 @@ mongoose.connection.on('reconnected', () => console.log('[db] MongoDB reconnecte
 export async function connectMongo(): Promise<void> {
   await mongoose.connect(config.mongo.uri, {
     dbName: config.mongo.dbName,
-    maxPoolSize: 10,
+    maxPoolSize: config.mongo.maxPoolSize,
     serverSelectionTimeoutMS: 8_000,
     retryWrites: true,
     w: 'majority',

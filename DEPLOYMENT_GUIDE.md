@@ -25,11 +25,40 @@ None of this touches authentication, MongoDB connection logic, or the timesheet/
 
 ---
 
-## 1. MongoDB Atlas (no changes needed here)
+## 1. MongoDB Atlas
 
-You're already using it. Just confirm, in the Atlas dashboard:
-- **Network Access**: add `0.0.0.0/0` (allow from anywhere) or, if you prefer tighter security, add Cloud Run's egress IP ranges. Cloud Run's outbound IPs aren't static by default, so `0.0.0.0/0` combined with your existing strong DB user password is the common approach — Atlas access is still gated by the username/password in your connection string.
-- Keep using the same `MONGODB_URI` / `MONGODB_DB_NAME` you already use locally. Nothing about the database changes.
+You're already using it. In the Atlas dashboard, lock down **Network Access** so only your Cloud Run services can reach the cluster. **Do not allowlist `0.0.0.0/0`**: even with a strong password, it exposes the database endpoint to the whole internet (credential stuffing, unpatched-server exploits, connection floods).
+
+Pick one of these, from most to least isolated:
+
+1. **Private networking (recommended for production).** Use Atlas **Private Endpoint** (GCP Private Service Connect) or **VPC Peering** (requires an M10+ dedicated tier). Attach a **Serverless VPC Access connector** (or Direct VPC egress) to both Cloud Run services so their traffic to Atlas never leaves Google's network. Then remove every public entry from Atlas Network Access.
+2. **Static egress IP (works on any tier).** Route Cloud Run egress through **Cloud NAT** with a reserved static IP:
+   ```
+   gcloud compute addresses create timesheet-egress --region <your-region>
+   gcloud compute networks vpc-access connectors create timesheet-connector --region <your-region> --range 10.8.0.0/28
+   gcloud compute routers create timesheet-router --network default --region <your-region>
+   gcloud compute routers nats create timesheet-nat --router timesheet-router --region <your-region>      --nat-custom-subnet-ip-ranges <connector-subnet> --nat-external-ip-pool timesheet-egress
+   ```
+   Deploy both services with `--vpc-connector timesheet-connector --vpc-egress all-traffic`, then add **only that static IP** (`/32`) to Atlas Network Access.
+3. **Temporary broad access (initial setup only).** If you must open `0.0.0.0/0` briefly to get a first deployment working, set a comment and an **expiry** on the Atlas entry (Atlas supports temporary access-list entries), and replace it with option 1 or 2 before real users sign in.
+
+Whichever option you use:
+- Use a **least-privilege database user** for the app: `readWrite` on `project_timesheet` only, not `atlasAdmin` or "read and write to any database". Use a separate user for the LMS if possible.
+- Keep `MONGODB_URI` in **Secret Manager** (see step 2) and rotate the password if it has ever been committed, shared or pasted anywhere.
+- Turn on Atlas **alerts** for connection count and for failed authentication.
+- Keep using the same `MONGODB_DB_NAME`. Nothing about the data changes.
+
+### Connection budget
+
+Each backend instance opens up to `MONGODB_MAX_POOL_SIZE` connections (default **10**), and the LMS service opens its own. Cloud Run autoscaling multiplies that, so cap it explicitly:
+
+```
+(backend max instances × MONGODB_MAX_POOL_SIZE) + (LMS max instances × LMS pool size) ≤ 80% of the Atlas tier's connection limit
+```
+
+Atlas limits are roughly 500 connections on M0/Flex and M10, and 1,500 on M20 (check your tier's current figure in the Atlas docs). For example, on a 500-connection tier: backend `--max-instances 20` × pool 10 = 200, LMS `--max-instances 10` × pool 10 = 100, total 300 ≤ 400. ✔
+
+Set the cap on every deploy (step 2 and step 3 use `--max-instances`), and re-check the sum whenever you change instance limits, `--concurrency`, pool size or Atlas tier. Load-test at the maximum instance count before go-live.
 
 ---
 
@@ -44,8 +73,9 @@ From the `backend/` directory (it already has a working `Dockerfile`):
    ```
 2. Build and deploy directly from source (Cloud Run can build the Dockerfile itself):
    ```
-   gcloud run deploy shimentox-backend --source backend --region <your-region> --allow-unauthenticated
+   gcloud run deploy shimentox-backend --source backend --region <your-region> --allow-unauthenticated      --max-instances 20 --concurrency 80
    ```
+   `--max-instances` is required: it caps the total database connections (see "Connection budget" in step 1). Add the `--vpc-connector` flags from step 1 if you're using private networking or a static egress IP.
    (`--allow-unauthenticated` is required since the app does its own login/JWT auth — Cloud Run's own IAM auth would block normal users.)
 3. When prompted for environment variables, or afterwards via **Cloud Run → your service → Edit & Deploy New Revision → Variables & Secrets**, set:
 
@@ -53,6 +83,7 @@ From the `backend/` directory (it already has a working `Dockerfile`):
    |---|---|
    | `MONGODB_URI` | your existing Atlas connection string (mark as **Secret**, not plain env var) |
    | `MONGODB_DB_NAME` | `project_timesheet` |
+   | `MONGODB_MAX_POOL_SIZE` | `10` (optional, the default; size it with the connection budget in step 1) |
    | `JWT_SECRET` | your existing secret (mark as **Secret**) |
    | `CORS_ORIGIN` | `https://<your-render-site>.onrender.com` (add more, comma-separated, if you also want the Cloud Run backend's own URL or a custom domain) |
    | `LMS_AUTOSTART` | `0` (critical — stops it trying to spawn a local Python process, which doesn't exist in this container) |
@@ -73,8 +104,10 @@ Cloud Run's free tier covers light usage (2 million requests/month, generous CPU
 From the `lms/` directory (it now has a `Dockerfile`):
 
 ```
-gcloud run deploy shimentox-lms --source lms --region <your-region> --allow-unauthenticated
+gcloud run deploy shimentox-lms --source lms --region <your-region> --allow-unauthenticated --max-instances 10
 ```
+
+Include this service's connections in the connection budget (step 1).
 
 Environment variables for **this** service:
 
@@ -122,7 +155,9 @@ After this deploys, copy its URL and go back to the backend service's `LMS_UPSTR
 
 ## Final checklist
 
-- [ ] Atlas network access allows Cloud Run
+- [ ] Atlas Network Access allows **only** Cloud Run (private endpoint / peering, or the Cloud NAT static IP). No `0.0.0.0/0` entry left behind
+- [ ] App database user is least-privilege (`readWrite` on `project_timesheet` only); Atlas connection and auth-failure alerts enabled
+- [ ] `--max-instances` set on both services, and the connection budget sum is ≤ 80% of the Atlas tier limit
 - [ ] Backend deployed, env vars set (`CORS_ORIGIN` includes the real Render URL, `LMS_AUTOSTART=0`, `LMS_UPSTREAM_URL` set to the LMS's real URL)
 - [ ] LMS deployed, env vars set (shares `LMS_SSO_SECRET` with the backend)
 - [ ] Frontend deployed on Render with `VITE_API_BASE_URL` pointing at the real backend URL

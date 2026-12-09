@@ -95,7 +95,7 @@ The timesheet login page has **Sign in with Keka account** (the same Keka OpenID
 ## Architecture
 
 ```
-React UI  →  services/ (typed API modules)  →  Axios  →  Node.js/Express API  →  PostgreSQL
+React UI  →  services/ (typed API modules)  →  Axios  →  Node.js/Express API  →  MongoDB (Atlas, via Mongoose)
                                                   ↑
                 frontend dev only: src/mocks/ installed as the Axios adapter (VITE_API_MODE=mock)
 ```
@@ -109,7 +109,7 @@ React UI  →  services/ (typed API modules)  →  Axios  →  Node.js/Express A
 ## Stack
 
 - **Frontend:** React 18 · TypeScript (strict) · Vite 5 · Tailwind CSS 3 · React Router 6 · Axios · Lucide icons
-- **Backend:** Node.js · Express 5 · TypeScript · PostgreSQL (`pg`) · JWT auth · bcrypt
+- **Backend:** Node.js · Express 5 · TypeScript · MongoDB Atlas (Mongoose, multi-document transactions) · JWT auth · bcrypt
 
 ## Service modules (`frontend/src/services`)
 
@@ -154,9 +154,15 @@ backend/
   src/
     server.ts     Express app, routes, error handling
     config.ts     environment loading/validation (backend/.env)
-    db.ts         PostgreSQL pool
-    schema.ts     idempotent table creation on startup
+    mongo.ts      MongoDB connection pool (MONGODB_URI, MONGODB_MAX_POOL_SIZE) and transactions
+    mongoSchema.ts idempotent collection, $jsonSchema validator and index creation on startup
+    data.ts       shared loaders / mappers between documents and API shapes
     auth.ts       JWT middleware
-    routes/       auth · employees · projects · calendars · organisation
-    models/
+    routes/       auth · employees · projects · allocations · calendars · organisation · timesheets
+                  (incl. approvals) · leave · leaveManagement · overtime · reports · notifications · workProgress · lms
+    models/       Mongoose schemas + collection validators
+    lib/          dates, working-time calc, timesheet rules, leave balances, allocation capacity
+    scripts/      seeders; migratePgToMongo.ts (one-off import from the old PostgreSQL database)
+    db.ts, schema.ts  legacy PostgreSQL pool/DDL — not imported anywhere; safe to delete once migration is signed off
+  tests/          vitest unit tests (npm test)
 ```

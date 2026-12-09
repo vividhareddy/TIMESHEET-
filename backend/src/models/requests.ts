@@ -151,3 +151,28 @@ revokedTokenSchema.index({ expiresAt: 1 }, { name: 'revoked_tokens_expiry_ttl', 
 
 export const RevokedToken = model('RevokedToken', revokedTokenSchema);
 export const revokedTokenValidator = jsonSchema(['expiresAt'], { expiresAt: js.date });
+
+// ------------------------------------------------------- Keka sign-in codes
+
+/**
+ * One-time codes handed to the browser after a Keka sign-in and exchanged for the JWT within a minute.
+ * Stored in MongoDB (not process memory) so the exchange works on any API instance and survives a
+ * restart mid-login. `_id` is the SHA-256 of the code, never the code itself. The exchange consumes a
+ * code atomically with findOneAndDelete; the TTL index only cleans up codes that were never used.
+ */
+const kekaSignInCodeSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    employeeId: { type: String, required: true },
+    token: { type: String, required: true },
+    tokenExpiresAt: { type: String, required: true },
+    expiresAt: { type: Date, required: true },
+  },
+  { collection: 'keka_signin_codes' },
+);
+kekaSignInCodeSchema.index({ expiresAt: 1 }, { name: 'keka_signin_codes_expiry_ttl', expireAfterSeconds: 0 });
+
+export const KekaSignInCode = model('KekaSignInCode', kekaSignInCodeSchema);
+export const kekaSignInCodeValidator = jsonSchema(['employeeId', 'token', 'tokenExpiresAt', 'expiresAt'], {
+  employeeId: js.string, token: js.string, tokenExpiresAt: js.string, expiresAt: js.date,
+});

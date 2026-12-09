@@ -6,8 +6,8 @@ import { EmployeeModel, employeeValidator } from './models/employee.js';
 import { Project, AllocationModel, projectValidator, allocationValidator } from './models/project.js';
 import { TimesheetModel, TimesheetEvent, timesheetValidator, timesheetEventValidator } from './models/timesheet.js';
 import {
-  LeaveRequestModel, OvertimeRequestModel, RevokedToken,
-  leaveRequestValidator, overtimeRequestValidator, revokedTokenValidator,
+  LeaveRequestModel, OvertimeRequestModel, RevokedToken, KekaSignInCode,
+  leaveRequestValidator, overtimeRequestValidator, revokedTokenValidator, kekaSignInCodeValidator,
 } from './models/requests.js';
 import { WorkProgressModel, workProgressValidator } from './models/workProgress.js';
 import { TimesheetNotificationRead, timesheetNotificationReadValidator } from './models/timesheetNotificationRead.js';
@@ -35,6 +35,7 @@ export const COLLECTIONS: Array<{ model: Model<any>; validator?: Record<string, 
   { model: LeaveRequestModel, validator: leaveRequestValidator },
   { model: OvertimeRequestModel, validator: overtimeRequestValidator },
   { model: RevokedToken, validator: revokedTokenValidator },
+  { model: KekaSignInCode, validator: kekaSignInCodeValidator },
   { model: WorkProgressModel, validator: workProgressValidator },
   { model: LeaveType, validator: leaveTypeValidator },
   { model: LeaveBalance, validator: leaveBalanceValidator },

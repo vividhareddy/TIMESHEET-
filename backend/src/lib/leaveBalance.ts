@@ -19,7 +19,21 @@ interface BalanceLean {
   adjusted: number;
 }
 
-export const computeAvailable = (b: Pick<BalanceLean, 'entitlement' | 'carriedForward' | 'used' | 'pending' | 'adjusted'>) =>
+/**
+ * Splits leave rows (one per calendar date) into days per calendar year, in ascending year order.
+ * A request spanning New Year (e.g. Dec 29 – Jan 3) must hold, debit and release each year's own
+ * balance — never charge the whole request to the year of its first day.
+ */
+export function daysByYear(rows: Array<{ date: string; days?: number | null }>): Array<[year: number, days: number]> {
+  const totals = new Map<number, number>();
+  for (const r of rows) {
+    const year = Number(r.date.slice(0, 4));
+    totals.set(year, Math.round(((totals.get(year) ?? 0) + (r.days ?? 1)) * 100) / 100);
+  }
+  return [...totals.entries()].sort(([a], [b]) => a - b);
+}
+
+export const computeAvailable =(b: Pick<BalanceLean, 'entitlement' | 'carriedForward' | 'used' | 'pending' | 'adjusted'>) =>
   Math.round((b.entitlement + b.carriedForward - b.used - b.pending + b.adjusted) * 100) / 100;
 
 /** Gets this employee/type/year's balance, creating it (with the type's entitlement and any carry-forward) the first time it's needed. */

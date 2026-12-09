@@ -36,10 +36,10 @@ jobs:
       - name: Build backend
         run: npm run build
 
-      - name: Run date utility tests
+      - name: Run unit tests (dates, timesheet rules, leave balances, allocation capacity)
         run: |
           mkdir -p test-results
-          npx vitest run tests/dates.test.ts --reporter=junit --outputFile=test-results/junit.xml
+          npx vitest run --reporter=default --reporter=junit --outputFile.junit=test-results/junit.xml
 
       - name: Upload test report
         if: always()

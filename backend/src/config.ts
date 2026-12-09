@@ -88,6 +88,11 @@ export const config = {
     /** Full connection string including credentials. Never logged. */
     uri: process.env.MONGODB_URI!,
     dbName: process.env.MONGODB_DB_NAME!,
+    /**
+     * Connections per API instance. Budget it fleet-wide (DEPLOYMENT_GUIDE.md → "Connection budget"):
+     * max instances × maxPoolSize must stay within ~80% of the Atlas tier's connection limit.
+     */
+    maxPoolSize: Math.min(Math.max(Math.trunc(Number(process.env.MONGODB_MAX_POOL_SIZE)) || 10, 1), 100),
   },
   /**
    * Legacy PostgreSQL settings. Only the data-migration script and the not-yet-migrated modules

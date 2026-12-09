@@ -12,7 +12,8 @@ import { EmployeeModel, type EmployeeLean } from '../models/employee.js';
 import { AllocationModel, Project } from '../models/project.js';
 import { TimesheetModel } from '../models/timesheet.js';
 import { managedProjectIds, teamEmployeeIds } from '../scope.js';
-import { addDays, currentWeekStart, startOfWeek } from '../lib/dates.js';
+import { addDays, currentWeekStart, startOfWeek, weekStartsInRange } from '../lib/dates.js';
+import { firstOverAllocatedWeek } from '../lib/allocationCapacity.js';
 import { expectedWeekHours } from '../lib/workCalc.js';
 
 interface AllocationInput {
@@ -102,25 +103,32 @@ async function validateAllocation(session: ClientSession, user: AuthUser, body: 
   if (overlap) throw new HttpError(409, 'Overlapping allocation.', { projectId: 'This employee already has an overlapping allocation to this project.' });
 
   // Total allocated hours across all of this employee's projects must not exceed their expected hours
-  // for the week this allocation is (or will be) active — "today", or the allocation's own start week
-  // if it hasn't started yet. Re-derived server-side; the client's own total is never trusted.
+  // in ANY week the allocation is active, from the current week (or the allocation's own start week,
+  // if later) through its end date — each week has its own other commitments, holidays and approved
+  // leave. Loaded in bulk for the whole range, then checked week by week in memory. Past weeks are
+  // not re-checked (their time is already recorded). Re-derived server-side; the client's total is never trusted.
   if (emp) {
-    const checkWeekStart = [currentWeekStart(), startOfWeek(input.startDate)].sort().pop()!;
-    const checkWeekEnd = addDays(checkWeekStart, 6);
-    const [calendars, leaves, others] = await Promise.all([
-      loadCalendars(org, session),
-      loadApprovedLeaves(org, checkWeekStart, checkWeekEnd, session),
-      AllocationModel.find({
-        employeeId: input.employeeId,
-        ...(id ? { _id: { $ne: id } } : {}),
-        startDate: { $lte: checkWeekEnd },
-        endDate: { $gte: checkWeekStart },
-      }).select('weeklyHours').session(session).lean<Array<{ weeklyHours: number }>>(),
-    ]);
-    const expected = expectedWeekHours({ id: emp._id, weeklyCapacity: emp.weeklyCapacity }, calendars.get(emp.calendarId ?? ''), leaves.filter((l) => l.employeeId === input.employeeId), checkWeekStart);
-    const total = others.reduce((s, a) => s + a.weeklyHours, 0) + input.weeklyHours;
-    if (total > expected) {
-      throw new HttpError(400, `This would allocate ${total}h against ${expected}h expected for the week of ${checkWeekStart} — reduce hours on this or another project first.`);
+    const fromWeek = [currentWeekStart(), startOfWeek(input.startDate)].sort().pop()!;
+    const weeks = weekStartsInRange(fromWeek, input.endDate);
+    if (weeks.length) {
+      const rangeEnd = addDays(weeks[weeks.length - 1]!, 6);
+      const [calendars, leaves, others] = await Promise.all([
+        loadCalendars(org, session),
+        loadApprovedLeaves(org, fromWeek, rangeEnd, session),
+        AllocationModel.find({
+          employeeId: input.employeeId,
+          ...(id ? { _id: { $ne: id } } : {}),
+          startDate: { $lte: rangeEnd },
+          endDate: { $gte: fromWeek },
+        }).select('weeklyHours startDate endDate').session(session).lean<Array<{ weeklyHours: number; startDate: string; endDate: string }>>(),
+      ]);
+      const calendar = calendars.get(emp.calendarId ?? '');
+      const empLeaves = leaves.filter((l) => l.employeeId === input.employeeId);
+      const over = firstOverAllocatedWeek(weeks, input, others, (weekStart) =>
+        expectedWeekHours({ id: emp._id, weeklyCapacity: emp.weeklyCapacity }, calendar, empLeaves, weekStart));
+      if (over) {
+        throw new HttpError(400, `This would allocate ${over.total}h against ${over.expected}h expected for the week of ${over.weekStart} — reduce hours on this or another project first.`);
+      }
     }
   }
 
