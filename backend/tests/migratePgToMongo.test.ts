@@ -1,4 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
+vi.mock('../src/config.js', () => ({
+  config: {
+    db: {
+      host: 'postgres.test',
+      port: 5432,
+      database: 'legacy',
+      user: 'reader',
+      password: 'secret',
+    },
+  },
+}));
+
 import {
   buildDatasets,
   validateDatasets,
