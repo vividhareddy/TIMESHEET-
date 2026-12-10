@@ -143,7 +143,7 @@ function quickActions(){
 }
 function orgDashboard(){
   const filters=devFilters.dashboard,key=`dash:${filters.from||''}:${filters.to||''}`,entry=loadData(key,'manage/dashboard'+qs(filters));
-  const head=`<div class="intro"><div><h1>Your people. Their potential.</h1><p>Welcome, ${esc(state.name)}. Employee learning and development across ShimentoX.</p></div><span class="tag">${currentUser.role==='admin'?'ADMINISTRATOR WORKSPACE':'L&D WORKSPACE'}</span></div><div class="admin-actions quick-actions">${quickActions()}</div>`;
+  const head=`<div class="intro"><div><h1>Your people. Their potential.</h1><p>Welcome, ${esc(state.name)}. Employee learning and development across Waverly Technologies.</p></div><span class="tag">${currentUser.role==='admin'?'ADMINISTRATOR WORKSPACE':'L&D WORKSPACE'}</span></div><div class="admin-actions quick-actions">${quickActions()}</div>`;
   if(!entry.data)return head+stateBlock(entry,'learning metrics',key);
   const d=entry.data,k=d.kpis;
   return head+`<div class="stats">${kpi('users',k.totalEmployees,'Total employees')}${kpi('play',k.activeLearners,'Active learners','Learning activity in the last 30 days')}${kpi('book',k.publishedCourses,'Published courses')}${kpi('check',k.completionRate+'%','Course completion rate',`${k.completions} of ${k.enrollments} enrollments`)}</div>
@@ -383,7 +383,7 @@ function compliancePage(){
   if(entry.data)complianceOptions=entry.data.options;
   const tabs=`<div class="compliance-tabs" role="tablist" aria-label="Training compliance views">${COMPLIANCE_TABS.map(([id,label])=>`<button role="tab" aria-selected="${compliance.tab===id}" class="${compliance.tab===id?'active':''}" data-act="compliance-tab" data-tab="${id}">${esc(label)}</button>`).join('')}</div>`;
   const updated=entry.data?`<button class="updated-at" data-act="compliance-refresh" title="Refresh">${icon('refresh')} Last updated: ${esc(entry.data.updatedDisplay)} ${esc(entry.data.timezone)}</button>`:'';
-  const head=`<div class="compliance-head"><div><h1>Training Compliance &amp; Deadline Monitoring</h1><p>${team?'Monitor course assignments, completion status, deadlines and training compliance for your direct reports.':'Monitor course assignments, completion status, deadlines and employee training compliance across ShimentoX.'}</p></div><div class="compliance-head-actions">${updated}${complianceExportMenu('Export Report',true)}</div></div>${tabs}${complianceFilterForm()}`;
+  const head=`<div class="compliance-head"><div><h1>Training Compliance &amp; Deadline Monitoring</h1><p>${team?'Monitor course assignments, completion status, deadlines and training compliance for your direct reports.':'Monitor course assignments, completion status, deadlines and employee training compliance across Waverly Technologies.'}</p></div><div class="compliance-head-actions">${updated}${complianceExportMenu('Export Report',true)}</div></div>${tabs}${complianceFilterForm()}`;
   if(!entry.data)return head+stateBlock(entry,'training compliance',key);
   const d=entry.data,views={overview:()=>complianceAnalytics(d)+recordsTable(d.table),employees:()=>recordsTable(d.table),departments:()=>departmentTab(d.departments),overdue:()=>overdueTab(d.overdue),reports:()=>reportsTab(d)};
   return `<div class="compliance-page">${head}${complianceKpis(d.summary)}${views[compliance.tab]()}</div>`;

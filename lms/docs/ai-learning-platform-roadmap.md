@@ -7,7 +7,7 @@
 
 ## 1. Summary
 
-ShimentoX already has most of the building blocks for an AI-powered learning platform. The two biggest gaps are not AI:
+Waverly Technologies already has most of the building blocks for an AI-powered learning platform. The two biggest gaps are not AI:
 
 1. **The skills, goals and learning-path features have working APIs but no screens.** The frontend tests confirm `#skills` and `#paths` now redirect to My Learning, and no page calls `/api/me/skills`, `/api/me/paths`, `/api/manage/skills` or `/api/manage/paths`.
 2. **There is no skills data.** The snapshot has 0 skills, 0 job roles, 0 role competencies, 0 goals and 0 learning paths. The recommendation engine, skill-gap report and goal tracking all depend on these, so today they have nothing to work with.
@@ -26,7 +26,7 @@ AI is already integrated through Claude (`assistant.py`, `course_generator.py`),
 
 ## 2. Constraints this plan follows
 
-- **Branding.** Keep the ShimentoX logo, colours, typography and navigation. New pages reuse existing components: `panel`, `kpi`, `meter`, `tagText`, report filters, and the tabbed layout of Training Compliance.
+- **Branding.** Keep the Waverly Technologies logo, colours, typography and navigation. New pages reuse existing components: `panel`, `kpi`, `meter`, `tagText`, report filters, and the tabbed layout of Training Compliance.
 - **No duplication.** Reuse `skills`, `skill_evidence`, `role_competencies`, `learning_goals`, `learning_paths`, the recommendation engine, the assessment engine, course content and Training Compliance. No second skills framework, path builder or compliance module.
 - **Do not rebuild the LMS.** Every change is additive. Database changes are new tables and new nullable columns through the existing migration mechanism in `database.py` (currently schema version 9).
 - **Text-based learning only.** No video storage, uploads, hosting or lessons in any new feature. See [section 8.4](#84-text-only-content-policy) for the existing video code this conflicts with.
@@ -509,7 +509,7 @@ Use a staircase method, not a statistical model, at first:
 
 | Role | Workflow |
 |---|---|
-| Employee | Opens **Ask ShimentoX** from the sidebar. Asks a question and gets an answer with numbered citations; selecting one opens the document at the passage. Rates the answer as helpful or not. Can browse approved documents. |
+| Employee | Opens **Ask Waverly Technologies** from the sidebar. Asks a question and gets an answer with numbered citations; selecting one opens the document at the passage. Rates the answer as helpful or not. Can browse approved documents. |
 | Trainer / contributor | Uploads a document or converts a published lesson, fills in owner, audience and review date, and submits for approval. |
 | HR / Admin | Approves, rejects or archives documents and sets the audience (everyone, departments, roles). Gets reminders when a review date passes. Sees usage, unanswered questions and documents that are never cited. |
 | Manager | Same as employee. No extra access. |
@@ -528,7 +528,7 @@ Use a staircase method, not a statistical model, at first:
 
 **Frontend**
 
-- An **Ask ShimentoX** page: question box, answer with citation chips, source panel, helpful/not-helpful buttons, and suggested questions.
+- An **Ask Waverly Technologies** page: question box, answer with citation chips, source panel, helpful/not-helpful buttons, and suggested questions.
 - A **Knowledge Library** page for HR/Admin, with tabs:
   - Documents: status, owner, review date.
   - Approval queue.

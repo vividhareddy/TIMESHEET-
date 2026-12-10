@@ -2,7 +2,7 @@
 
 The stylesheets hard-code most colours, so dark mode is derived rule by rule: every declaration that sets a colour is
 repeated under :where(html[data-theme="dark"]) with the colour re-mapped. Light surfaces become dark surfaces, dark text
-becomes light text, and saturated brand and status colours (the ShimentoX yellow, green, red) keep their hue.
+becomes light text, and saturated brand and status colours (the Waverly Technologies yellow, green, red) keep their hue.
 
 The cascade is kept exactly: :where() adds no specificity, and index.html loads each dark file straight after the light
 file it comes from, so whichever rule wins in the light theme also wins in the dark theme.
@@ -134,7 +134,7 @@ def convert_value(prop, value):
     return result if changed else None
 
 
-ON_BRIGHT = '#1b2226'  # Text on the ShimentoX yellow (buttons, active navigation) stays dark in both themes.
+ON_BRIGHT = '#1b2226'  # Text on the Waverly Technologies yellow (buttons, active navigation) stays dark in both themes.
 BRAND_VARS = re.compile(r'var\(--(primary|secondary|accent)\b')
 
 

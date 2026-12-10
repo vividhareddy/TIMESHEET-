@@ -6,3 +6,4 @@
 :where(html[data-theme="dark"]) .sidebar .nav a:focus-visible,:where(html[data-theme="dark"]) .sidebar .brand-logo:focus-visible{outline-color:#466a59}
 :where(html[data-theme="dark"]) .sidebar .help-box{background:#19362e}
 :where(html[data-theme="dark"]) .sidebar .help-box p{color:#c7d0dd}
+:where(html[data-theme="dark"]) .sidebar .nav a.nav-external{border-top:1px solid #4c668a}

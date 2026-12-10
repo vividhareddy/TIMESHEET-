@@ -2,7 +2,7 @@
   {
     "title": "Welcome to Python",
     "body": "Python is a readable, versatile programming language. You can use it to automate everyday tasks, analyze data, and build applications. In this lesson, you’ll write your very first Python program.",
-    "code": "# Your first Python program\nprint(\"Hello, ShimentoX!\")",
+    "code": "# Your first Python program\nprint(\"Hello, Waverly Technologies!\")",
     "task": "The print() function displays a message. Put your text inside quotation marks, then place it inside the parentheses.",
     "src": "assets/videos/lesson-1.webm",
     "captions": "assets/videos/lesson-1.vtt",

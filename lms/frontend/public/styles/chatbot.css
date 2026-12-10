@@ -1,4 +1,4 @@
-/* LMS assistant: floating launcher and chat panel (white panel, charcoal header, ShimentoX gold accents) */
+/* LMS assistant: floating launcher and chat panel (white panel, charcoal header, Waverly Technologies gold accents) */
 .chatbot [hidden],.chatbot[hidden]{display:none!important}
 .chatbot svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .chatbot-launcher{position:fixed;right:24px;bottom:24px;z-index:60;width:58px;height:58px;border-radius:50%;border:0;background:#fbc02d;color:#263238;display:grid;place-items:center;cursor:pointer;box-shadow:0 10px 28px rgba(38,50,56,.28);transition:transform .18s ease,box-shadow .18s ease}

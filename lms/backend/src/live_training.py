@@ -303,7 +303,7 @@ def calendar_file(db, user, path):
         rows = sorted(db['training_sessions'].find({'ends_at': {'$gte': since}, '$or': [{'trainer_id': user['id']}, {'id': {'$in': joined}}]}, sort=[('$natural', 1)]),
                       key=lambda r: r['starts_at'])
         events, name = [line for row in rows for line in vevent(row, True, stamp)], 'shimentox-training-calendar.ics'
-    lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ShimentoX//Learning Portal//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:ShimentoX training', *events, 'END:VCALENDAR']
+    lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Waverly Technologies//Learning Portal//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Waverly Technologies training', *events, 'END:VCALENDAR']
     return ('\r\n'.join(ics_fold(line) for line in lines) + '\r\n').encode('utf-8'), 'text/calendar; charset=utf-8', name
 
 

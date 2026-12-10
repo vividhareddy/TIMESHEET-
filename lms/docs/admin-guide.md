@@ -1,4 +1,4 @@
-# Administering ShimentoX Learning
+# Administering Waverly Technologies Learning
 
 ## First administrator
 

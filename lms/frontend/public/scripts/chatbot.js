@@ -191,7 +191,7 @@ function chatLogHTML() {
 }
 function chatShellHTML() {
   return `<button type="button" class="chatbot-launcher" aria-label="Open the learning assistant" aria-expanded="false">${CHAT_ICONS.chat}</button>
-  <section class="chatbot-panel" role="dialog" aria-label="ShimentoX learning assistant" hidden>
+  <section class="chatbot-panel" role="dialog" aria-label="Waverly Technologies learning assistant" hidden>
     <header class="chatbot-header"><span class="chatbot-avatar bot head" aria-hidden="true">${CHAT_BOT_ICON}</span><button type="button" class="chatbot-title" data-chat-ui="restore"><strong>Learning Assistant</strong><small class="chatbot-subtitle"></small></button>
       <div class="chatbot-tools"><button type="button" data-chat-ui="new" title="New chat" aria-label="New chat">${CHAT_ICONS.restart}</button><button type="button" data-chat-ui="clear" title="Clear chat" aria-label="Clear chat">${CHAT_ICONS.clear}</button><button type="button" data-chat-ui="minimize" title="Minimise" aria-label="Minimise">${CHAT_ICONS.minus}</button><button type="button" data-chat-ui="close" title="Close" aria-label="Close">${CHAT_ICONS.close}</button></div></header>
     <div class="chatbot-log" role="log" aria-live="polite"></div>

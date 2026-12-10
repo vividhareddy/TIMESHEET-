@@ -80,13 +80,13 @@ class OnboardingTemplateTests(OnboardingFixture):
         hr = self.staff('hr')
         finance = self.department('Finance')
         analyst = self.job_role('Template Analyst', finance)
-        first, second = self.course('Welcome to ShimentoX'), self.course('Code of Conduct')
+        first, second = self.course('Welcome to Waverly Technologies'), self.course('Code of Conduct')
         identity, payload = self.template('Finance analysts', [(first, 1, True), (second, 7, False)], finance, [analyst], status='draft', client=hr)
         listed = next(t for t in payload['templates'] if t['id'] == identity)
         self.assertEqual((listed['status'], listed['department'], listed['jobRoles'], listed['mandatoryCount']), ('draft', 'Finance', ['Template Analyst'], 1))
-        self.assertEqual([(c['title'], c['day'], c['mandatory']) for c in listed['courses']], [('Welcome to ShimentoX', 1, True), ('Code of Conduct', 7, False)])
+        self.assertEqual([(c['title'], c['day'], c['mandatory']) for c in listed['courses']], [('Welcome to Waverly Technologies', 1, True), ('Code of Conduct', 7, False)])
         self.assertEqual([m['day'] for m in listed['milestones']], [1, 7, 30])
-        self.assertIn([first, 'Welcome to ShimentoX'], payload['options']['courses'])
+        self.assertIn([first, 'Welcome to Waverly Technologies'], payload['options']['courses'])
         # Edit: rename and make the second course mandatory at day 30.
         edited = hr.request('manage/onboarding/templates', {'id': identity, 'name': 'Finance analysts v2', 'description': '', 'departmentId': finance, 'jobRoleIds': [analyst],
                                                              'milestones': [{'day': 1, 'title': 'First day'}, {'day': 30, 'title': ''}],

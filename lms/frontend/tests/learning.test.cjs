@@ -151,14 +151,14 @@ async function main() {
   assert.equal(run('currentUser.name'),'Sai Charan');
   // Employees open on My Learning, which also leads their sidebar.
   assert.equal(context.location.hash,'courses');
-  assert.equal(context.document.title,'My Learning • ShimentoX');
+  assert.equal(context.document.title,'My Learning • Waverly Technologies');
   assert.ok(!app.innerHTML.includes('href="#admin-users"'));
   assert.ok(app.innerHTML.includes('My Profile'));
   assert.equal(run('portalNavigation().length'),6);
-  for(const removed of ['#paths','#skills']){context.location.hash=removed;run('render()');assert.equal(context.document.title,'My Learning • ShimentoX','Learning Paths and Skills pages are removed.');}
+  for(const removed of ['#paths','#skills']){context.location.hash=removed;run('render()');assert.equal(context.document.title,'My Learning • Waverly Technologies','Learning Paths and Skills pages are removed.');}
   context.location.hash='#courses';run('render()');
   assert.equal(run('JSON.stringify(portalNavigation().map(n=>n[2]))'),JSON.stringify(['My Learning','Courses','My Dashboard','Training Calendar','My Certificates','My Profile']));
-  context.location.hash='';run('render()');assert.equal(context.document.title,'My Learning • ShimentoX');
+  context.location.hash='';run('render()');assert.equal(context.document.title,'My Learning • Waverly Technologies');
   // My Learning shows assigned, started or completed courses; the Courses page lists every published course.
   run(`courseCatalog=[{...courseCatalog[0],id:'started-course',title:'Started Course',started:true,completed:false},{...courseCatalog[0],id:'done-course',title:'Done Course',started:true,completed:true},{...courseCatalog[0],id:'new-course',title:'New Course',started:false,completed:false,status:'not_started',assignment:null}]`);
   context.location.hash='#courses';run('render()');
@@ -203,7 +203,7 @@ async function main() {
   assert.ok(app.innerHTML.includes('Unread deadlines (1)')&&app.innerHTML.includes('data-link="course:due-soon"')&&!app.innerHTML.includes('Learning week'));
   run(`notificationState={items:[],unread:0,open:false};courseCatalog=${savedCatalog};render()`);
   context.location.hash='#catalog';run('render()');
-  assert.equal(context.document.title,'Courses • ShimentoX');
+  assert.equal(context.document.title,'Courses • Waverly Technologies');
   assert.ok(['Started Course','Done Course','New Course'].every(t=>app.innerHTML.includes(t)));
   // The Courses page groups courses into learning areas derived from each course's category, with live counts.
   run(`savedCatalog=courseCatalog;courseCatalog=[['generative-ai-fundamentals','Generative AI Fundamentals','Artificial Intelligence'],['retrieval-augmented-generation','Retrieval-Augmented Generation (RAG)','Artificial Intelligence'],['python-programming','Python Programming','Development'],['shimento-python-developer','Python Programming Senior','Technical Skills'],['java-full-stack-development','Java Full Stack Development','Technical Skills'],['agile-and-scrum','Agile and Scrum','Professional Development'],['data-privacy-protection','Data Privacy and Protection','Cybersecurity and Data Protection'],['posh-act-awareness','POSH','Policies & Compliance'],['phishing-cybersecurity-awareness','Phishing and CyberSecurity Awareness','Cybersecurity Awareness']].map(([id,title,category],i)=>({...savedCatalog[0],id,title,category,started:i===0,completed:false,progress:i===0?40:0,status:i===0?'in_progress':'not_started'}))`);
@@ -290,9 +290,9 @@ async function main() {
   server.user=testAdmin;context.testAdmin=testAdmin;run('currentUser=testAdmin');await run('loadCandidate()');
   context.location.hash='#dashboard';run('render()');assert.ok(app.innerHTML.includes('ADMINISTRATOR WORKSPACE'));
   // Architecture: the admin opens on the Admin Dashboard and also has My Learning and Courses.
-  assert.equal(context.document.title,'Admin Dashboard • ShimentoX');
+  assert.equal(context.document.title,'Admin Dashboard • Waverly Technologies');
   assert.equal(run('JSON.stringify(portalNavigation().slice(0,4).map(n=>n[2]))'),JSON.stringify(['Admin Dashboard','Training Compliance','My Learning','Courses']));
-  context.location.hash='#courses';run('render()');assert.equal(context.document.title,'My Learning • ShimentoX');
+  context.location.hash='#courses';run('render()');assert.equal(context.document.title,'My Learning • Waverly Technologies');
   context.location.hash='#dashboard';run('render()');
   context.location.hash='#admin-users';run('render()');assert.ok(app.innerHTML.includes('id="create-candidate-form"'));
   assert.ok(app.innerHTML.includes('data-act="keka-sync"')&&app.innerHTML.includes('Sync from Keka'),'Admins bring Keka employees in with one click.');
@@ -495,7 +495,7 @@ assert.ok(app.innerHTML.includes('Select a department…')&&app.innerHTML.includ
   assert.equal(run('JSON.stringify(portalNavigation().slice(0,2).map(n=>n[2]))'),JSON.stringify(['Manager View','My Learning']));
   assert.equal(run('homePage()'),'dashboard');
   context.location.hash='#dashboard';run('render()');await new Promise(resolve=>setImmediate(resolve));run('render()');
-  assert.equal(context.document.title,'Manager View • ShimentoX');
+  assert.equal(context.document.title,'Manager View • Waverly Technologies');
   assert.ok(app.innerHTML.includes('MANAGER WORKSPACE')&&app.innerHTML.includes('Direct reports')&&!app.innerHTML.includes('Welcome back'));
   assert.ok(app.innerHTML.includes('Team training hours 2026')&&app.innerHTML.includes('Team Report')&&app.innerHTML.includes('5 of 20 hours in 2026')&&app.innerHTML.includes('data-form="training-target"'),'The manager sees and sets the yearly target for each report.');
   context.adminUser={...testAdmin};run('currentUser=adminUser');await run('loadCandidate()');
@@ -559,7 +559,7 @@ assert.ok(app.innerHTML.includes('Select a department…')&&app.innerHTML.includ
 
   // Learning activity history: the employee timeline, and the staff dashboard, drill-down and analytics.
   context.employeeUser={...testAdmin,role:'employee'};run('currentUser=employeeUser;pageCache={};resetActivity()');context.location.hash='#history';run('render()');await settle();
-  assert.equal(context.document.title,'Learning history • ShimentoX');
+  assert.equal(context.document.title,'Learning history • Waverly Technologies');
   assert.ok(app.innerHTML.includes('activity-timeline')&&app.innerHTML.includes('Assessment passed')&&app.innerHTML.includes('Module exam · 100% · pass mark 75%'));
   assert.ok(app.innerHTML.includes('Security &lt;b&gt;')&&!app.innerHTML.includes('Security <b>'),'Course names are escaped.');
   assert.ok(app.innerHTML.includes('From earlier records')&&app.innerHTML.includes('Attended sessions')&&app.innerHTML.includes('data-form="history-filters"'));
@@ -569,7 +569,7 @@ assert.ok(app.innerHTML.includes('Select a department…')&&app.innerHTML.includ
   requests.length=0;run(`ACTIONS['history-page']({dataset:{page:'2'}})`);await settle();assert.ok(requests.some(r=>r.path==='me/history?page=2'));
   server.historyTotal=0;run(`resetActivity();pageCache={};render()`);await settle();assert.ok(app.innerHTML.includes('No learning activity yet'));delete server.historyTotal;
   assert.ok(!run("portalNavigation().some(n=>n[0]==='learning-activity')"),'Employees have no staff activity page.');
-  context.location.hash='#learning-activity';run('render()');assert.equal(context.document.title,'My Learning • ShimentoX','Employees are sent home from the staff page.');
+  context.location.hash='#learning-activity';run('render()');assert.equal(context.document.title,'My Learning • Waverly Technologies','Employees are sent home from the staff page.');
   for(const [role,label] of [['admin','Learning Activity'],['hr','Learning Activity'],['manager','Team Activity']]){context.roleUser={...testAdmin,role};run('currentUser=roleUser');assert.equal(run("portalNavigation().find(n=>n[0]==='learning-activity')?.[2]"),label);}
   for(const role of ['trainer','employee']){context.roleUser={...testAdmin,role};run('currentUser=roleUser');assert.ok(!run("portalNavigation().some(n=>n[0]==='learning-activity')"));}
   context.adminUser={...testAdmin};run('currentUser=adminUser;pageCache={};resetActivity()');context.location.hash='#learning-activity';run('render()');await settle();
@@ -631,5 +631,18 @@ assert.ok(app.innerHTML.includes('Select a department…')&&app.innerHTML.includ
   assert.ok(!requests.filter(r=>r.path.startsWith('learning/checkpoint')).some(r=>'score' in r.data||'passed' in r.data));
   assert.ok(app.innerHTML.includes('Assignment passed: 8/8'));
   console.log('PASS Python assignment placement, timed focus view, tab-switch termination, grading contract and next-group unlock');
+
+  // Sidebar "Timesheet" link: the counterpart of the timesheet portal's "My LMS" link.
+  const nav = run(`(()=>{const saved=timesheetSignIn,out={};
+    timesheetSignIn='http://localhost:5032';out.linked=sidebarNavigation('courses');
+    timesheetSignIn='http://x/?a="><script>';out.escaped=sidebarNavigation('courses');
+    timesheetSignIn='';out.standalone=sidebarNavigation('courses');
+    timesheetSignIn=saved;return out;})()`);
+  assert.ok(nav.linked.includes('<a href="http://localhost:5032" class="nav-external" target="_blank" rel="noopener"'));
+  assert.ok(nav.linked.includes('<span>Timesheet</span>'));
+  assert.ok(nav.linked.trimEnd().endsWith('</a>') && nav.linked.lastIndexOf('nav-external') > nav.linked.lastIndexOf('href="#'), 'Timesheet is the last sidebar item');
+  assert.ok(!nav.escaped.includes('"><script>'), 'the timesheet URL is escaped');
+  assert.ok(!nav.standalone.includes('nav-external'), 'hidden when the LMS is not connected to a timesheet');
+  console.log('PASS sidebar Timesheet link: opens the timesheet portal in a new tab, escaped, hidden when standalone');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

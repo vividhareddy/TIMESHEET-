@@ -47,7 +47,7 @@ class PublicCertificateTests(unittest.TestCase):
         with urllib.request.urlopen(url) as response:
             body = response.read().decode()
             self.assertIn('noindex', response.headers['X-Robots-Tag'])
-        for fragment in ('/styles/certificate.css', 'ShimentoX-Light-Logo.webp', 'certificate-header',
+        for fragment in ('/styles/certificate.css', 'waverly-logo.png', 'certificate-header',
                          'Certificate of Completion', 'certificate-seal', 'certificate-note',
                          '>Valid</p>', '13 November 2026', 'name="viewport"', 'property="og:title"',
                          'property="og:description"', 'property="og:url"', 'property="og:image"',
@@ -55,7 +55,7 @@ class PublicCertificateTests(unittest.TestCase):
             self.assertIn(fragment, body)
         for fragment in ('<script', '<button', 'private-test-id', 'private-run-id', 'email', 'Print', 'Login', self.name, self.course):
             self.assertNotIn(fragment, body)
-        for asset in ('/styles/certificate.css', '/assets/images/ShimentoX-Light-Logo.webp'):
+        for asset in ('/styles/certificate.css', '/assets/images/waverly-logo.png'):
             with urllib.request.urlopen(self.base + asset) as response:
                 self.assertEqual(response.status, 200)
         with closing(connect(self.path)) as db, db:

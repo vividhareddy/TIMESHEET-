@@ -12,3 +12,7 @@
 .sidebar .help-box p{color:#aebbcd}
 .sidebar .help-box a{color:#c1e7d3}
 @media(max-width:680px){.sidebar>.brand-logo{max-width:190px;margin-bottom:16px}.login-visual .brand-logo{max-width:220px}}
+.sidebar .nav a.nav-external{margin-top:10px;border-top:1px solid #283649;border-radius:0 0 8px 8px;padding-top:15px}
+.sidebar .nav a.nav-external>span:not(.ico){flex:1}
+.sidebar .nav a.nav-external>.ico:last-child{opacity:.7}
+.sidebar .nav a.nav-external>.ico:last-child svg{width:13px;height:13px}

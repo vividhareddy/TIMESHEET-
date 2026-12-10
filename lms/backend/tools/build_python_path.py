@@ -1,4 +1,4 @@
-"""Build original Shimento teaching material following the public Python v9 topic sequence.
+"""Build original Waverly Technologies teaching material following the public Python v9 topic sequence.
 
 No freeCodeCamp lesson text, exercises, solutions, exam questions or videos are copied.
 Run this after editing data/python-lessons-detailed; videos are disabled.
@@ -18,7 +18,7 @@ TOPICS = [
     ('Python installation',
      'Prepare an interpreter, an editor and an isolated environment for local practice.',
      'An interpreter runs Python source files. An editor helps you write those files; a terminal starts programs and shows their output. Install Python from python.org, then check its version before installing packages. On Windows use py; on many Unix systems use python3. An interactive prompt is useful for a quick expression, while a .py file keeps a repeatable program. A virtual environment isolates dependencies for one project. Run commands below in a terminal, not inside the Python prompt. Activation differs by shell; calling the environment interpreter directly also works.',
-     '# Windows terminal commands\npy --version\npy -m venv .venv\n.venv\\Scripts\\python.exe -m pip --version\n\n# Save this in greeting.py:\nprint("Welcome to Shimento")\n# Then run: py greeting.py',
+     '# Windows terminal commands\npy --version\npy -m venv .venv\n.venv\\Scripts\\python.exe -m pip --version\n\n# Save this in greeting.py:\nprint("Welcome to Waverly Technologies")\n# Then run: py greeting.py',
      'Create a practice directory, create a virtual environment and run greeting.py. Change the message and rerun the file. On macOS or Linux use python3 -m venv .venv and .venv/bin/python. Record the interpreter version you used.',
      'The virtual environment creates a separate interpreter entry point. A terminal command such as py greeting.py runs a file; print belongs inside that Python file.'),
     ('Loops and sequences',
@@ -37,7 +37,7 @@ TOPICS = [
      'Combine dictionary operations and functions into a small settings manager.',
      'A configuration manager has a small contract: add a setting only when absent, update only when present, delete existing keys and display current settings consistently. Decide whether keys are case sensitive, and apply that decision at every boundary. Return a result rather than print inside every helper. This keeps the logic reusable and makes behavior easy to check. Work on one dictionary shared by the operations. Test empty settings, duplicate insertion, a missing key and a successful update. Do not store secrets in a classroom example.',
      'def add_setting(settings, key, value):\n    key = key.strip().lower()\n    if key in settings:\n        return False\n    settings[key] = value\n    return True\n\nsettings = {}\nprint(add_setting(settings, "Theme", "dark"))  # True\nprint(add_setting(settings, "theme", "light")) # False',
-     'Implement update_setting, delete_setting and view_settings. Sort keys for display. Write six assertions covering duplicate keys, missing keys, whitespace normalization and an empty dictionary. This is a Shimento practice project, evaluated through your own local checks.',
+     'Implement update_setting, delete_setting and view_settings. Sort keys for display. Write six assertions covering duplicate keys, missing keys, whitespace normalization and an empty dictionary. This is a Waverly Technologies practice project, evaluated through your own local checks.',
      'Normalization happens before the membership check. Theme and theme become the same key, so the second insertion fails without replacing the first value.'),
     ('Error handling',
      'Distinguish invalid input from programming errors and recover deliberately.',
@@ -113,7 +113,7 @@ TOPICS = [
      'The pair begins with Fibonacci zero and one. Each iteration advances the pair using the previous two values. Eight advances leave 21 in a.'),
     ('Python review and capstone',
      'Connect the course topics in a small, testable Python application.',
-     'Review the entire path: values, functions, collections, error handling, classes, data structures, recursion, algorithms, graphs and dynamic programming. Design a small application with a clear input and output before coding. Separate validation, core logic and presentation. Use a dictionary for lookup, a class only when state and behavior belong together, and a queue when order of processing matters. Write checks for normal input, empty input and invalid input. Explain your algorithm choices in terms of input size and constraints. This Shimento learning path has its own completion tracking; it does not award an external certification or administer an external certification exam.',
+     'Review the entire path: values, functions, collections, error handling, classes, data structures, recursion, algorithms, graphs and dynamic programming. Design a small application with a clear input and output before coding. Separate validation, core logic and presentation. Use a dictionary for lookup, a class only when state and behavior belong together, and a queue when order of processing matters. Write checks for normal input, empty input and invalid input. Explain your algorithm choices in terms of input size and constraints. This Waverly Technologies learning path has its own completion tracking; it does not award an external certification or administer an external certification exam.',
      'def skill_counts(records):\n    counts = {}\n    for record in records:\n        for skill in set(record["skills"]):\n            counts[skill] = counts.get(skill, 0) + 1\n    return counts\n\nassert skill_counts([]) == {}\nassert skill_counts([{\n    "skills": ["Python", "Python"]\n}]) == {"Python": 1}',
      'Build a learning catalogue that stores employee profiles, validates skill lists, searches sorted course titles and processes enrollment requests in a queue. Supply at least eight assertions, including missing fields and duplicate skills. Write a short explanation of the data structures you chose and demonstrate the program locally.',
      'The capstone helper counts employees per skill. A set avoids counting a repeated skill twice within one record. Assertions document the expected empty-input and duplicate behavior.'),
@@ -141,9 +141,9 @@ def build(detailed=True):
               'category': 'Technical Skills', 'difficulty': 'beginner',
               'durationMinutes': sum(l['durationMinutes'] for l in lessons),
               'visibility': 'everyone', 'status': 'published', 'interactive': True, 'videoEnabled': False,
-              'description': 'Learn Python through interactive Shimento lessons, an in-browser code editor, coding workshops, labs and knowledge checks. Follow the Python syllabus from foundations to object-oriented programming, algorithms, graphs and dynamic programming. Six secured assignments assess each group of three modules.',
+              'description': 'Learn Python through interactive Waverly Technologies lessons, an in-browser code editor, coding workshops, labs and knowledge checks. Follow the Python syllabus from foundations to object-oriented programming, algorithms, graphs and dynamic programming. Six secured assignments assess each group of three modules.',
               'source': {'syllabusReference': 'https://www.freecodecamp.org/learn/python-v9/',
-                         'scope': 'Original Shimento teaching material following the public topic sequence. No source lesson text, tests, videos or certification exam are reproduced.'},
+                         'scope': 'Original Waverly Technologies teaching material following the public topic sequence. No source lesson text, tests, videos or certification exam are reproduced.'},
               'lessons': lessons}
     practices = json.loads((ROOT / 'data/python-practice.json').read_text(encoding='utf-8'))
     assert len(practices) == len(lessons)

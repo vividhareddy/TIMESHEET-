@@ -1,10 +1,10 @@
 # Java Full Stack Development
 
-Published native Shimento course: `java-full-stack-development`.
+Published native Waverly Technologies course: `java-full-stack-development`.
 
 The module sequence follows the [GeeksforGeeks Java Full Stack roadmap](https://www.geeksforgeeks.org/advance-java/java-full-stack/):
 seven sections and one module per roadmap topic. Explanations, worked examples, exercises and
-questions are original Shimento material. The course does not embed the external site, reproduce
+questions are original Waverly Technologies material. The course does not embed the external site, reproduce
 its articles, or imply external certification.
 
 ## Learning sequence

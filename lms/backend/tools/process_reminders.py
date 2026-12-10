@@ -24,7 +24,7 @@ import store
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Process ShimentoX course deadline reminders once.')
+    parser = argparse.ArgumentParser(description='Process Waverly Technologies course deadline reminders once.')
     parser.add_argument('--dry-run', action='store_true', help='List what is due without sending or recording anything')
     parser.add_argument('--now', help='With --dry-run: evaluate at this ISO timestamp instead of the current time')
     args = parser.parse_args()

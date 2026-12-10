@@ -1,7 +1,7 @@
-"""Package the Shimento Java Full Stack course: 40 modules, knowledge checks and a secured assessment after every module.
+"""Package the Waverly Technologies Java Full Stack course: 40 modules, knowledge checks and a secured assessment after every module.
 
 The module sequence follows the GeeksforGeeks Java Full Stack roadmap (seven sections). Lesson prose, examples
-and questions are original Shimento material. Teaching text lives in data/java-lessons/NN-*.md.
+and questions are original Waverly Technologies material. Teaching text lives in data/java-lessons/NN-*.md.
 """
 import json
 from pathlib import Path
@@ -606,7 +606,7 @@ def build():
             'durationMinutes': minutes, 'visibility': 'everyone', 'status': 'published', 'videoEnabled': False,
             'description': 'Follow the complete Java Full Stack roadmap in 40 modules across seven sections: programming fundamentals, databases, frontend, build tools, version control, backend and real-world projects. Each module has explanations with worked examples and a knowledge check, followed by a timed module assessment. Pass every assessment, including the final course assessment, to earn your certificate.',
             'source': {'syllabusReference': 'https://www.geeksforgeeks.org/advance-java/java-full-stack/',
-                       'scope': 'Module sequence follows the reference roadmap. Explanations, examples, exercises and questions are original Shimento material.',
+                       'scope': 'Module sequence follows the reference roadmap. Explanations, examples, exercises and questions are original Waverly Technologies material.',
                        'technicalReferences': ['https://dev.java/learn/', 'https://docs.spring.io/spring-boot/reference/', 'https://react.dev/learn']},
             'contentRevision': REVISION, 'phases': SECTIONS, 'lessons': lessons, 'assignments': assignments}
 

@@ -1,5 +1,5 @@
 ## Browser Python and local Python are different environments
-The Shimento workshop already provides a Python interpreter in the browser. You can execute Python source there without installing a local interpreter. Local automation, files and application projects still need a local development environment. A script that works in the browser has not automatically been installed as a scheduled program on your computer.
+The Waverly Technologies workshop already provides a Python interpreter in the browser. You can execute Python source there without installing a local interpreter. Local automation, files and application projects still need a local development environment. A script that works in the browser has not automatically been installed as a scheduled program on your computer.
 
 An interpreter executes Python instructions. A terminal starts processes and passes arguments. An editor helps you write files. The interactive Python prompt evaluates Python statements, not arbitrary operating-system commands. Knowing which environment expects a command prevents a large class of avoidable setup errors.
 
@@ -23,7 +23,7 @@ py -m venv .venv
 .venv\Scripts\python.exe greeting.py
 ```
 
-Before the last command, create greeting.py containing print("Welcome to Shimento"). The expected script output is Welcome to Shimento. On macOS/Linux, the corresponding environment interpreter is commonly .venv/bin/python after creating the environment with python3 -m venv .venv. If a launcher command is unavailable, fix or select the installation rather than pasting terminal commands into a Python source file.
+Before the last command, create greeting.py containing print("Welcome to Waverly Technologies"). The expected script output is Welcome to Waverly Technologies. On macOS/Linux, the corresponding environment interpreter is commonly .venv/bin/python after creating the environment with python3 -m venv .venv. If a launcher command is unavailable, fix or select the installation rather than pasting terminal commands into a Python source file.
 
 ## Worked example for the browser workshop
 This is Python source and can run in the browser. It does not launch or install a local environment.

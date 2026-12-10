@@ -1,7 +1,7 @@
 # Python Programming Senior
 
 This native course is published as **Python Programming Senior** with ID
-`shimento-python-developer`. It uses the existing Shimento logo, lesson player,
+`shimento-python-developer`. It uses the existing Waverly Technologies logo, lesson player,
 authenticated media delivery, enrollment and progress tracking. Restart the server
 or run `npm run db:init` to seed it into an existing database. Existing courses,
 learner histories and subsequent administrator edits are preserved.
@@ -12,7 +12,7 @@ dictionaries, configuration project, errors, classes, budget project, OOP,
 polygon project, linear structures, hash tables, recursion, searching/sorting,
 Hanoi, graphs/trees, dynamic programming and a final review/capstone.
 
-These are new Shimento explanations, examples, practice instructions. Videos are disabled.
+These are new Waverly Technologies explanations, examples, practice instructions. Videos are disabled.
 They are a syllabus-aligned adaptation, not an import of every freeCodeCamp
 challenge. No freeCodeCamp lesson text, solutions, test harness, videos, logos or
 certification exam are distributed. The upstream README distinguishes the BSD
@@ -44,7 +44,7 @@ Coding checks are for practice, not secure assessment grades. Module completion
 requires all three knowledge-check answers to be correct; these are graded by the
 server with unlimited retries. Existing lesson completions, assignments, attempts
 and earned certificates are preserved during the one-time interactive conversion.
-Course completion remains Shimento completion, not freeCodeCamp certification.
+Course completion remains Waverly Technologies completion, not freeCodeCamp certification.
 
 Six required assignments appear after modules 3, 6, 9, 12, 15 and 18. Each contains
 eight automatically graded, scenario-based multiple-choice and code-reasoning
@@ -124,7 +124,7 @@ Rebuild with `python backend/tools/build_python_path.py`, then apply with
 unchanged packaged summaries by their legacy content hashes and preserves
 trainer-edited lesson text. It changes no coding contracts, knowledge questions,
 assignment banks, attempts, saved drafts or progress. Reinitializing does not
-replace later trainer edits. The course remains original Shimento material.
+replace later trainer edits. The course remains original Waverly Technologies material.
 
 The Python path tests execute all 18 trusted worked examples and assert their
 outputs. They also check unchanged exercise/assessment contracts and migration

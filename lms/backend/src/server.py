@@ -77,7 +77,7 @@ class PortalServer(ThreadingHTTPServer):
 
 
 class PortalHandler(SimpleHTTPRequestHandler):
-    server_version = 'ShimentoX'
+    server_version = 'Waverly Technologies'
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
@@ -221,7 +221,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
         body = f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow,noarchive"><meta name="googlebot" content="noindex,nofollow,noarchive">
-<meta property="og:type" content="website"><meta property="og:site_name" content="ShimentoX Learning">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Waverly Technologies Learning">
 <meta property="og:title" content="{title}"><meta property="og:description" content="{description}">
 <meta property="og:url" content="{safe_link}"><meta property="og:image" content="{safe_image}">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
@@ -230,7 +230,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
 </head><body class="public-certificate"><main>
 <p class="certificate-status{status_class}">{status}</p>
 <article class="certificate" aria-label="Certificate of Completion">
-<div class="certificate-header"><img src="{base_path()}/assets/images/ShimentoX-Light-Logo.webp" alt="ShimentoX" width="960" height="169"><span>LEARNING &amp; DEVELOPMENT</span></div>
+<div class="certificate-header"><img src="{base_path()}/assets/images/waverly-logo.png" alt="Waverly Technologies" width="1974" height="511"><span>LEARNING &amp; DEVELOPMENT</span></div>
 <div class="certificate-body"><div class="certificate-kicker">A COMMITMENT TO CONTINUOUS GROWTH</div>
 <h2>Certificate of Completion</h2><p class="certificate-presented">This certificate is proudly presented to</p>
 <h3 class="certificate-name">{name}</h3>
@@ -238,7 +238,7 @@ class PortalHandler(SimpleHTTPRequestHandler):
 <h4 class="certificate-course">{course}</h4><p class="certificate-description">Lessons &middot; Practice &middot; Assessment</p>
 <div class="certificate-details"><div><strong>{safe_date}</strong><span>DATE OF COMPLETION</span></div>
 <div class="certificate-seal"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="5"/><path d="m8 12-2 9 6-3 6 3-2-9"/></svg></span><span>COURSE<br>COMPLETED</span></div>
-<div><strong>ShimentoX</strong><span>LEARNING &amp; DEVELOPMENT</span></div></div>
+<div><strong>Waverly Technologies</strong><span>LEARNING &amp; DEVELOPMENT</span></div></div>
 <p class="certificate-note">Certificate number <span class="certificate-number">{number}</span></p>
 </div></article></main></body></html>'''
         return self.certificate_html_response(200, body, head)

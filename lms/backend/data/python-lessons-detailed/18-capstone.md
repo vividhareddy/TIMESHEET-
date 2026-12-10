@@ -42,4 +42,4 @@ Complete the browser's supplied skill_counts contract. Run the larger project lo
 ## Review and completion
 Review values, collections, exceptions, objects, algorithms, graphs and dynamic programming through project decisions. Explain why each approach fits its constraints and what its tests demonstrate.
 
-Browser practice feedback supports learning; knowledge checks and secured assignments track assessment separately. Complete the final three-module assignment through the existing flow. Shimento records its own course completion and does not confer an external provider's certification.
+Browser practice feedback supports learning; knowledge checks and secured assignments track assessment separately. Complete the final three-module assignment through the existing flow. Waverly Technologies records its own course completion and does not confer an external provider's certification.

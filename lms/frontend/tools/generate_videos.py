@@ -17,7 +17,7 @@ logo = Image.open(ROOT / 'public/assets/images/ShimentoX-Light-Logo.webp').conve
 logo.thumbnail((230, 44))
 VIDEOS = [
     ('Welcome to Python', [
-        ('Start with a simple idea', 'Python follows instructions you write. Use print() to display a message. Text inside quotation marks is called a string.', 'print("Hello, ShimentoX!")'),
+        ('Start with a simple idea', 'Python follows instructions you write. Use print() to display a message. Text inside quotation marks is called a string.', 'print("Hello, Waverly Technologies!")'),
         ('Read the result', 'Python evaluates the expression inside print(), then displays its value. Adding two numbers produces a number.', 'print(2 + 3)\n\n# Output\n5'),
         ('Text and numbers behave differently', 'Quotes matter. The first statement adds numbers. The second displays a string exactly as written.', 'print(2 + 3)       # 5\nprint("2 + 3")     # 2 + 3'),
         ('Ready to practice?', 'Exercise 1 asks you to recognize print() and evaluate a simple addition. Remember: parentheses hold the value and quotation marks identify text.', 'print("Hello")\nprint(2 + 3)')
@@ -77,7 +77,7 @@ for index, (title, slides) in enumerate(VIDEOS, 1):
         wrap(draw, explanation, (65, 250))
         draw.rounded_rectangle((65, 400, 1215, 640), radius=16, fill='#102f29')
         draw.multiline_text((95, 425), code, font=mono, fill='#dfebd5', spacing=9)
-        draw.text((65, 669), 'SHIMENTO X LEARNING  /  SILENT CODE WALKTHROUGH', font=small, fill='#91ad9b')
+        draw.text((65, 669), 'WAVERLY TECHNOLOGIES LEARNING  /  SILENT CODE WALKTHROUGH', font=small, fill='#91ad9b')
         draw.text((1100, 669), f'{slide_index+1} / 4', font=small, fill='#d6bf80')
         for tick in range(24):
             frame = base.copy()

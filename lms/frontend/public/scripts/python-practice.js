@@ -1,4 +1,4 @@
-// Original lesson practice, rendered inside Shimento. Execution reports are practice feedback, never assignment grades.
+// Original lesson practice, rendered inside Waverly Technologies. Execution reports are practice feedback, never assignment grades.
 const pythonPracticeState=new Map();
 const lessonKnowledgeState=new Map();
 let pythonExecution=null;

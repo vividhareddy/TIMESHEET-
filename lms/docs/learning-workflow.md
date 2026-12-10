@@ -1,6 +1,6 @@
-# ShimentoX Learning
+# Waverly Technologies Learning
 
-A responsive LMS portal with an HTML/CSS/JavaScript frontend and a Python/SQLite backend, using the supplied ShimentoX logo. Includes candidate accounts, a combined dashboard, course search, video walkthroughs, exercises, timed examinations, and printable certificates.
+A responsive LMS portal with an HTML/CSS/JavaScript frontend and a Python/SQLite backend, using the supplied Waverly Technologies logo. Includes candidate accounts, a combined dashboard, course search, video walkthroughs, exercises, timed examinations, and printable certificates.
 
 Run `npm start` from the project root, then open http://localhost:5007. Signed-out candidates see login; authenticated candidates see the dashboard. Opening the HTML directly does not run the API.
 

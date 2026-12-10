@@ -99,7 +99,7 @@ python backend/tools/process_reminders.py --dry-run --now 2026-11-08T12:30:00Z
 
 ```powershell
 # Windows Task Scheduler, every 15 minutes
-schtasks /Create /SC MINUTE /MO 15 /TN "ShimentoX Reminders" /TR "python C:\path\to\backend\tools\process_reminders.py"
+schtasks /Create /SC MINUTE /MO 15 /TN "Waverly Technologies Reminders" /TR "python C:\path\to\backend\tools\process_reminders.py"
 ```
 
 ```text

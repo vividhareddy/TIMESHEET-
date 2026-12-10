@@ -1,4 +1,4 @@
-"""Start the local ShimentoX frontend and API on one origin; the data lives in MongoDB (see src/store.py)."""
+"""Start the local Waverly Technologies frontend and API on one origin; the data lives in MongoDB (see src/store.py)."""
 import argparse
 import os
 import sys
@@ -28,7 +28,7 @@ def load_env(path):
 
 def main():
     load_env(Path(__file__).resolve().parent / '.env')
-    parser = argparse.ArgumentParser(description='ShimentoX LMS server')
+    parser = argparse.ArgumentParser(description='Waverly Technologies LMS server')
     parser.add_argument('--port', type=int, default=int(os.environ.get('PORT', '5007')))
     # 0.0.0.0 so a standalone deployment (e.g. Cloud Run) is reachable; the timesheet server always passes
     # --host 127.0.0.1 explicitly when it spawns this as a local child process, so that path is unaffected.
@@ -52,12 +52,12 @@ def main():
     try:
         server = PortalServer((args.host, args.port), PortalHandler, target)
     except OSError:
-        print(f'Port {args.port} is already in use, probably by an earlier ShimentoX server that is still running.\n'
+        print(f'Port {args.port} is already in use, probably by an earlier Waverly Technologies server that is still running.\n'
               f'Stop it (Ctrl+C in its terminal, or end the python.exe process) and run npm start again, or choose another port with --port.', file=sys.stderr, flush=True)
         sys.exit(1)
     browser_host = 'localhost' if args.host in ('127.0.0.1', '0.0.0.0') else args.host
     url = f'http://{browser_host}:{server.server_port}'
-    print(f'ShimentoX LMS: {url}' + (f' (served to browsers under {base_path()}/ by the timesheet server)' if base_path() else ''), flush=True)
+    print(f'Waverly Technologies LMS: {url}' + (f' (served to browsers under {base_path()}/ by the timesheet server)' if base_path() else ''), flush=True)
     print(f'MongoDB database: {target}', flush=True)
     if not os.environ.get('LMS_PUBLIC_BASE_URL', '').strip():
         print('Warning: LMS_PUBLIC_BASE_URL is unset. Certificate share links use the request host; LinkedIn cannot reach localhost or private network addresses.', file=sys.stderr, flush=True)

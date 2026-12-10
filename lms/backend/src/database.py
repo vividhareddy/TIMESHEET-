@@ -104,7 +104,7 @@ def initialize(target=None):
         seed_lesson_course(db, DATA_PRIVACY_COURSE, stamp)
         seed_lesson_course(db, PYTHON_PATH, stamp)
         # Rename the packaged course in existing installs without changing its ID or learner history.
-        db['courses'].update({'id': 'shimento-python-developer', 'title': 'Python Developer — Shimento'}, {'title': 'Python Programming Senior'})
+        db['courses'].update({'id': 'shimento-python-developer', 'title': 'Python Developer — Waverly Technologies'}, {'title': 'Python Programming Senior'})
         seed_checkpoints(db, PYTHON_PATH)
         upgrade_python_interactive(db, PYTHON_PATH, stamp)
         upgrade_python_lessons(db, PYTHON_PATH, stamp)

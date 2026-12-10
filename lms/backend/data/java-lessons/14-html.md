@@ -158,7 +158,7 @@ Semantic elements describe their meaning, which helps accessibility, SEO and mai
     <aside>Related: Hibernate</aside>
   </article>
 </main>
-<footer>© 2026 Shimento Training</footer>
+<footer>© 2026 Waverly Technologies Training</footer>
 ```
 
 | Element | Meaning |

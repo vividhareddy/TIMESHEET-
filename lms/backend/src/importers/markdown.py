@@ -1,4 +1,4 @@
-"""Convert a page's main content into ShimentoX lesson Markdown without rewording, reordering or summarising it.
+"""Convert a page's main content into Waverly Technologies lesson Markdown without rewording, reordering or summarising it.
 
 Kept: headings (relative hierarchy), paragraphs, bullet and numbered lists (nested), tables, code blocks with their
 language, quotes, definition lists and links. Images and diagrams are kept as links to the original file, because

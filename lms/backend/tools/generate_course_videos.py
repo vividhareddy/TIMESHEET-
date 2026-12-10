@@ -98,7 +98,7 @@ class Lesson:
         label = f'{self.course.get("videoLabel", "GENERATIVE AI")}   /   LESSON {self.number:02d}'
         draw.text((RIGHT - draw.textlength(label, font=F['header']), 50), label, font=F['header'], fill=BODY)
         draw.line((LEFT, 100, RIGHT, 100), fill=LINE, width=1)
-        footer = 'SHIMENTOX LEARNING   /   ' + self.course['title'].upper()
+        footer = 'WAVERLY TECHNOLOGIES LEARNING   /   ' + self.course['title'].upper()
         draw.text((LEFT, 672), footer, font=F['header'], fill=MUTED)
         draw.rounded_rectangle((LEFT, 702, RIGHT, 706), radius=2, fill=LINE)
         return image

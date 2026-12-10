@@ -1,6 +1,6 @@
 # Employee learning & development
 
-ShimentoX Learning is an internal employee portal. Every account is an employee. Roles decide what each person can manage, and the server enforces them on every request. Hiding a button in the UI is not the protection.
+Waverly Technologies Learning is an internal employee portal. Every account is an employee. Roles decide what each person can manage, and the server enforces them on every request. Hiding a button in the UI is not the protection.
 
 ## Roles
 

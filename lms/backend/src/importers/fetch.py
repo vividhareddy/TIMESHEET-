@@ -21,8 +21,8 @@ import zlib
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
-USER_AGENT = 'ShimentoX-CourseImporter/1.0 (internal LMS course import; honours robots.txt)'
-ROBOTS_AGENT = 'ShimentoX-CourseImporter'
+USER_AGENT = 'WaverlyTechnologies-CourseImporter/1.0 (internal LMS course import; honours robots.txt)'
+ROBOTS_AGENT = 'WaverlyTechnologies-CourseImporter'
 MAX_URL_LENGTH = 2000
 MAX_PAGE_BYTES = 3 * 1024 * 1024
 MAX_ROBOTS_BYTES = 512 * 1024
