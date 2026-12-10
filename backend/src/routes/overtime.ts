@@ -49,7 +49,10 @@ overtimeRouter.post('/', async (req, res) => {
   if (!isISODate(date)) errors.date = 'Date is required.';
   if (!reason) errors.reason = 'Business reason is required.';
   else if (reason.length > 1000) errors.reason = 'Use at most 1000 characters.';
-  if (!(hours >= 0.5 && hours <= max) || (hours * 2) % 1 !== 0) errors.hours = `Enter between 0.5 and ${max} hours in 0.5-hour increments.`;
+  if (!(hours >= 0.5 && hours <= max) || (hours * 2) % 1 !== 0) {
+    // A weekly maximum below 0.5 h means no request can ever fit — say so instead of "between 0.5 and 0 hours".
+    errors.hours = max >= 0.5 ? `Enter between 0.5 and ${max} hours in 0.5-hour increments.` : 'The overtime policy allows no overtime hours per week.';
+  }
   if (Object.keys(errors).length) throw new HttpError(400, errors.hours && Object.keys(errors).length === 1 ? errors.hours : 'Please correct the highlighted fields.', errors);
   if (!policy.enabled) throw new HttpError(400, 'Overtime is not enabled in your organisation’s overtime policy.');
 
@@ -80,7 +83,9 @@ overtimeRouter.post('/', async (req, res) => {
     const used = await OvertimeRequestModel.find({ employeeId: user.id, weekStart, source: 'pre_approval', status: { $ne: 'rejected' } }).select('hours').session(session).lean<Array<{ hours: number }>>();
     const already = sum(used.map((u) => u.hours));
     if (already + hours > max) {
-      throw new HttpError(400, `You have already requested ${already} h of overtime for this week; the weekly maximum is ${max} h.`, { hours: `At most ${max - already} h more this week.` });
+      // The maximum may have been lowered after earlier requests, so `already` can exceed it: never show a negative.
+      const left = Math.max(0, max - already);
+      throw new HttpError(400, `You have already requested ${already} h of overtime for this week; the weekly maximum is ${max} h.`, { hours: left > 0 ? `At most ${left} h more this week.` : 'No overtime hours are left this week.' });
     }
     const [doc] = await OvertimeRequestModel.create([{ organisationId: org, employeeId: user.id, projectId, weekStart, date, hours, reason, source: 'pre_approval' }], { session });
     return doc!.toObject() as unknown as OvertimeLean;
@@ -90,8 +95,9 @@ overtimeRouter.post('/', async (req, res) => {
 
 /** Who may review: the configured approver (project manager / reporting manager) or an administrator. Never one's own request. */
 function canReview(user: AuthUser, policy: OvertimePolicy, ot: { employeeId: string; projectManagerId: string | null; reportingManagerId: string | null }): boolean {
-  if (user.systemRole === 'admin') return true;
+  // Checked first so it also binds administrators: nobody approves their own overtime.
   if (ot.employeeId === user.id) return false;
+  if (user.systemRole === 'admin') return true;
   if (policy.approver === 'project_manager') return ot.projectManagerId === user.id;
   if (policy.approver === 'reporting_manager') return ot.reportingManagerId === user.id;
   return false;

@@ -74,7 +74,7 @@ function validateCalendar(body: unknown) {
   if (!timezone) errors.timezone = 'Time zone is required.';
   else if (timezone.length > 64) errors.timezone = 'Use at most 64 characters.';
   if (!workingDays.length || workingDays.length !== days.length) errors.workingDays = 'Select at least one working day.';
-  if (!(hoursPerDay > 0 && hoursPerDay <= 12)) errors.hoursPerDay = 'Enter between 1 and 12 hours.';
+  if (!(hoursPerDay >= 1 && hoursPerDay <= 12)) errors.hoursPerDay = 'Enter between 1 and 12 hours.';
   assertValid(errors);
   return { name, country: country as Country, timezone, workingDays, hoursPerDay };
 }
@@ -151,11 +151,14 @@ calendarsRouter.put('/:id', requireRole('admin'), async (req, res) => {
 calendarsRouter.post('/:id/holidays', requireRole('admin'), async (req, res) => {
   const org = currentUser(res).organisationId;
   const id = assertId(req.params.id, 'Calendar');
-  await loadCalendar(org, id);
-  const h = validateHoliday(req.body);
   const userId = currentUser(res).id;
   try {
-    await Holiday.create({ calendarId: id, ...h, createdBy: userId, updatedBy: userId });
+    // Locks the calendar, so a concurrent calendar delete (which also locks it) cannot leave this holiday orphaned.
+    await withTransaction(async (session) => {
+      if (!(await lockDoc(Calendar, { organisationId: org, _id: id }, session))) throw new HttpError(404, 'Calendar not found.');
+      const h = validateHoliday(req.body);
+      await Holiday.create([{ calendarId: id, ...h, createdBy: userId, updatedBy: userId }], { session });
+    });
   } catch (err) {
     throw duplicateHoliday(err);
   }

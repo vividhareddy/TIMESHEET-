@@ -80,6 +80,25 @@ leaveTypesRouter.put('/:id', requireRole('admin'), async (req, res) => {
 export const leaveBalancesRouter = Router();
 leaveBalancesRouter.use(requireAuth);
 
+const MIN_YEAR = 2000;
+const MAX_YEAR = 2100;
+/** Largest single manual adjustment, in days (the same ceiling as a type's annual entitlement). */
+const MAX_ADJUSTMENT_DAYS = 365;
+
+/**
+ * The balance year: the current year when none is given, otherwise a whole year in a sane range.
+ * Balances are created lazily for whatever year is asked for, so an unchecked value (e.g. 99999999
+ * or 2026.5) would otherwise create junk balance documents that no request can ever use.
+ */
+function balanceYear(value: unknown): number {
+  if (value === undefined || value === null || value === '') return new Date().getFullYear();
+  const year = Number(value);
+  if (!Number.isInteger(year) || year < MIN_YEAR || year > MAX_YEAR) {
+    throw new HttpError(400, 'Please correct the highlighted fields.', { year: `Enter a year between ${MIN_YEAR} and ${MAX_YEAR}.` });
+  }
+  return year;
+}
+
 /** Employees whose balances this user may read right now: self, plus direct reports for a manager, plus everyone for an admin. */
 async function balanceScopeEmployeeIds(user: ReturnType<typeof currentUser>): Promise<string[]> {
   if (user.systemRole === 'admin') {
@@ -95,7 +114,7 @@ async function balanceScopeEmployeeIds(user: ReturnType<typeof currentUser>): Pr
 
 leaveBalancesRouter.get('/', async (req, res) => {
   const user = currentUser(res);
-  const year = Number(req.query.year) || new Date().getFullYear();
+  const year = balanceYear(req.query.year);
   const employeeIds = await balanceScopeEmployeeIds(user);
   const activeTypes = (await loadLeaveTypes(user.organisationId)).filter((t) => t.isActive);
 
@@ -122,7 +141,7 @@ leaveBalancesRouter.post('/adjust', requireRole('admin'), async (req, res) => {
   const b = (req.body ?? {}) as Record<string, unknown>;
   const employeeId = str(b.employeeId);
   const leaveTypeId = str(b.leaveTypeId);
-  const year = Number(b.year) || new Date().getFullYear();
+  const year = balanceYear(b.year);
   const amount = Number(b.amount);
   const reason = str(b.reason);
 
@@ -130,6 +149,7 @@ leaveBalancesRouter.post('/adjust', requireRole('admin'), async (req, res) => {
   if (!employeeId) errors.employeeId = 'Select an employee.';
   if (!leaveTypeId) errors.leaveTypeId = 'Select a leave type.';
   if (!Number.isFinite(amount) || amount === 0) errors.amount = 'Enter a non-zero number of days (positive to credit, negative to deduct).';
+  else if (Math.abs(amount) > MAX_ADJUSTMENT_DAYS) errors.amount = `Adjust by at most ${MAX_ADJUSTMENT_DAYS} days at a time.`;
   if (!reason) errors.reason = 'A reason is required for every balance adjustment.';
   else if (reason.length > 500) errors.reason = 'Use at most 500 characters.';
   assertValid(errors);

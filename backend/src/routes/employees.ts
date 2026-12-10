@@ -106,10 +106,15 @@ async function validateEmployee(session: ClientSession, user: AuthUser, body: un
   };
 }
 
-/** Prevents removing the organisation's last active administrator (which would lock everyone out of admin features). */
+/**
+ * Prevents removing the organisation's last active administrator (which would lock everyone out of admin features).
+ * Locks (writes to) one other active admin rather than just counting them: two concurrent requests demoting
+ * the last two admins each lock the other's document, so they conflict and the retried one sees no admin left.
+ * A plain count would let both commit (write skew) and leave the organisation with no administrator.
+ */
 async function assertAnotherActiveAdmin(session: ClientSession, orgId: string, excludingId: string): Promise<void> {
-  const n = await EmployeeModel.countDocuments({ organisationId: orgId, systemRole: 'admin', status: 'active', _id: { $ne: excludingId } }).session(session);
-  if (!n) throw new HttpError(409, 'The organisation must keep at least one active administrator.');
+  const other = await lockDoc<EmployeeLean>(EmployeeModel, { organisationId: orgId, systemRole: 'admin', status: 'active', _id: { $ne: excludingId } }, session);
+  if (!other) throw new HttpError(409, 'The organisation must keep at least one active administrator.');
 }
 
 function duplicateError(err: unknown): HttpError | null {

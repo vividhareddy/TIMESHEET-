@@ -1,11 +1,14 @@
 /** Reference data (lookups), organisation settings and overtime policy. */
 import { Router } from 'express';
+import type { ClientSession } from 'mongoose';
 import { CASE_INSENSITIVE, type Country } from '../models/common.js';
 import { Calendar } from '../models/calendar.js';
 import { EmployeeModel } from '../models/employee.js';
 import { Department, Organisation, WorkLocation } from '../models/organisation.js';
 import { currentUser, requireAuth, requireRole } from '../auth.js';
 import { HttpError, assertId, assertValid, isUuid, str, uniqueViolation } from '../http.js';
+import { lockDoc } from '../data.js';
+import { withTransaction } from '../mongo.js';
 
 const opt = <T extends string>(value: T, label: string) => ({ value, label });
 
@@ -111,7 +114,12 @@ organisationRouter.delete('/lookups/departments/:id', requireRole('admin'), asyn
   res.status(204).end();
 });
 
-async function validateLocation(org: string, body: unknown, requireName: boolean) {
+/**
+ * Runs inside a transaction. The chosen default calendar is locked (not just read), so a concurrent
+ * calendar DELETE — which locks the calendar and refuses while a work location uses it — cannot slip
+ * in between this check and the save and leave the location pointing at a deleted calendar.
+ */
+async function validateLocation(org: string, body: unknown, requireName: boolean, session: ClientSession) {
   const b = (body ?? {}) as Record<string, unknown>;
   const name = str(b.name);
   const country = str(b.country);
@@ -121,7 +129,7 @@ async function validateLocation(org: string, body: unknown, requireName: boolean
   else if (name.length > 100) errors.name = 'Use at most 100 characters.';
   if (!COUNTRIES.has(country)) errors.country = 'Select a country.';
   if (defaultCalendarId) {
-    const cal = isUuid(defaultCalendarId) ? await Calendar.exists({ organisationId: org, _id: defaultCalendarId }) : null;
+    const cal = isUuid(defaultCalendarId) ? await lockDoc(Calendar, { organisationId: org, _id: defaultCalendarId }, session) : null;
     if (!cal) errors.defaultCalendarId = 'Unknown calendar.';
   }
   assertValid(errors);
@@ -130,10 +138,13 @@ async function validateLocation(org: string, body: unknown, requireName: boolean
 
 organisationRouter.post('/lookups/work-locations', requireRole('admin'), async (req, res) => {
   const org = currentUser(res).organisationId;
-  const loc = await validateLocation(org, req.body, true);
   try {
-    const doc = await WorkLocation.create({ organisationId: org, ...loc });
-    res.status(201).json(toLocation(doc.toObject() as unknown as LocationLean));
+    const doc = await withTransaction(async (session) => {
+      const loc = await validateLocation(org, req.body, true, session);
+      const [created] = await WorkLocation.create([{ organisationId: org, ...loc }], { session });
+      return created!.toObject() as unknown as LocationLean;
+    });
+    res.status(201).json(toLocation(doc));
   } catch (err) {
     if (uniqueViolation(err) !== null) throw new HttpError(409, 'Duplicate location.', { name: 'This location already exists.' });
     throw err;
@@ -144,12 +155,14 @@ organisationRouter.post('/lookups/work-locations', requireRole('admin'), async (
 organisationRouter.put('/lookups/work-locations/:id', requireRole('admin'), async (req, res) => {
   const org = currentUser(res).organisationId;
   const id = assertId(req.params.id, 'Work location');
-  const loc = await validateLocation(org, req.body, false);
-  const doc = await WorkLocation.findOneAndUpdate(
-    { organisationId: org, _id: id },
-    { $set: { country: loc.country, defaultCalendarId: loc.defaultCalendarId } },
-    { returnDocument: 'after', runValidators: true },
-  ).lean<LocationLean>();
+  const doc = await withTransaction(async (session) => {
+    const loc = await validateLocation(org, req.body, false, session);
+    return WorkLocation.findOneAndUpdate(
+      { organisationId: org, _id: id },
+      { $set: { country: loc.country, defaultCalendarId: loc.defaultCalendarId } },
+      { session, returnDocument: 'after', runValidators: true },
+    ).lean<LocationLean>();
+  });
   if (!doc) throw new HttpError(404, 'Work location not found.');
   res.json(toLocation(doc));
 });
@@ -196,8 +209,8 @@ organisationRouter.put('/settings', requireRole('admin'), async (req, res) => {
     submissionDeadline: str(b.submissionDeadline),
     reminderEnabled: bool(b.reminderEnabled, 'reminderEnabled', errors),
   };
-  if (!(settings.defaultWeeklyTarget > 0 && settings.defaultWeeklyTarget <= 60)) errors.defaultWeeklyTarget = 'Enter between 1 and 60 hours.';
-  if (!(settings.defaultHoursPerDay > 0 && settings.defaultHoursPerDay <= 12)) errors.defaultHoursPerDay = 'Enter between 1 and 12 hours.';
+  if (!(settings.defaultWeeklyTarget >= 1 && settings.defaultWeeklyTarget <= 60)) errors.defaultWeeklyTarget = 'Enter between 1 and 60 hours.';
+  if (!(settings.defaultHoursPerDay >= 1 && settings.defaultHoursPerDay <= 12)) errors.defaultHoursPerDay = 'Enter between 1 and 12 hours.';
   if (![0.25, 0.5, 1].includes(settings.hourIncrement)) errors.hourIncrement = 'Use 0.25, 0.5 or 1 hour.';
   if (settings.submissionDeadline.length > 50) errors.submissionDeadline = 'Use at most 50 characters.';
   assertValid(errors);
@@ -239,8 +252,8 @@ organisationRouter.put('/policies/overtime', requireRole('admin'), async (req, r
     approver: str(b.approver),
     autoFlag: bool(b.autoFlag, 'autoFlag', errors),
   };
-  if (!(policy.dailyThreshold > 0 && policy.dailyThreshold <= 24)) errors.dailyThreshold = 'Enter between 1 and 24 hours.';
-  if (!(policy.weeklyThreshold > 0 && policy.weeklyThreshold <= 168)) errors.weeklyThreshold = 'Enter between 1 and 168 hours.';
+  if (!(policy.dailyThreshold >= 1 && policy.dailyThreshold <= 24)) errors.dailyThreshold = 'Enter between 1 and 24 hours.';
+  if (!(policy.weeklyThreshold >= 1 && policy.weeklyThreshold <= 168)) errors.weeklyThreshold = 'Enter between 1 and 168 hours.';
   if (!(policy.weekdayMultiplier >= 1 && policy.weekdayMultiplier <= 5)) errors.weekdayMultiplier = 'Enter between 1 and 5.';
   if (!(policy.weekendMultiplier >= 1 && policy.weekendMultiplier <= 5)) errors.weekendMultiplier = 'Enter between 1 and 5.';
   if (!(policy.maxWeeklyOvertime >= 0 && policy.maxWeeklyOvertime <= 60)) errors.maxWeeklyOvertime = 'Enter between 0 and 60 hours.';

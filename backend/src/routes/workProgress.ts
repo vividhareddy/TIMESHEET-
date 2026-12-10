@@ -12,7 +12,7 @@ import { currentUser, requireAuth, requireRole, type AuthUser } from '../auth.js
 import { HttpError, assertId, isISODate, str } from '../http.js';
 import { fetchTimesheets, loadEmployees } from '../data.js';
 import { Project } from '../models/project.js';
-import { type WorkStatus } from '../models/workProgress.js';
+import { WORK_STATUSES, type WorkStatus } from '../models/workProgress.js';
 import { addDays } from '../lib/dates.js';
 import { managedProjectIds, teamEmployeeIds, visibleEmployeeIds, canSee } from '../scope.js';
 
@@ -51,9 +51,14 @@ function parseFilters(req: { query: Record<string, unknown> }): Filters {
   const to = str(req.query.to);
   if (from && !isISODate(from)) throw new HttpError(400, 'from must be a date (YYYY-MM-DD).');
   if (to && !isISODate(to)) throw new HttpError(400, 'to must be a date (YYYY-MM-DD).');
+  // A reversed range or an unknown status would otherwise just return nothing, which reads as "no work done".
+  if (from && to && from > to) throw new HttpError(400, 'from must be on or before to.');
   const employeeId = str(req.query.employeeId);
   const projectId = str(req.query.projectId);
   const status = str(req.query.status);
+  if (status && !(WORK_STATUSES as readonly string[]).includes(status)) {
+    throw new HttpError(400, `status must be one of: ${WORK_STATUSES.join(', ')}.`);
+  }
   return {
     ...(from ? { from } : {}),
     ...(to ? { to } : {}),

@@ -125,7 +125,9 @@ reportsRouter.get('/hours', requireRole('admin', 'manager'), async (req, res) =>
   if (to < from) throw new HttpError(400, 'Provide a valid from/to week range.');
   const weeks: string[] = [];
   for (let w = from; w <= to && weeks.length < 104; w = addDays(w, 7)) weeks.push(w);
-  const lastDay = addDays(weeks[weeks.length - 1]!, 6);
+  // `to` may lie far beyond the 104-week cap: every query below uses the capped last week instead.
+  const lastWeek = weeks[weeks.length - 1]!;
+  const lastDay = addDays(lastWeek, 6);
   const weekSet = new Set(weeks);
 
   const projectDocs = await Project.find({ organisationId: org })
@@ -141,11 +143,11 @@ reportsRouter.get('/hours', requireRole('admin', 'manager'), async (req, res) =>
   const [employees, calendars, timesheets, allAllocations, leaves, policy, otDocs] = await Promise.all([
     loadEmployees(org),
     loadCalendars(org),
-    fetchTimesheets(org, { from, to: weeks[weeks.length - 1]!, includeActivities: activitiesEnabled() && !projectId }),
+    fetchTimesheets(org, { from, to: lastWeek, includeActivities: activitiesEnabled() && !projectId }),
     loadAllocations(org, { from, to: lastDay }),
     loadApprovedLeaves(org, from, lastDay),
     readPolicy(org),
-    OvertimeRequestModel.find({ organisationId: org, weekStart: { $gte: from, $lte: to } }).lean<OvertimeLean[]>(),
+    OvertimeRequestModel.find({ organisationId: org, weekStart: { $gte: from, $lte: lastWeek } }).lean<OvertimeLean[]>(),
   ]);
   // Only associates perform project work — exclude any pre-existing allocation record for an admin or
   // manager (never created going forward) so it never surfaces in these reports either.

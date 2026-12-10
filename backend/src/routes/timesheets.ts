@@ -632,6 +632,7 @@ timesheetsRouter.post('/:id/reopen', requireRole('admin'), async (req, res) => {
   const id = assertId(req.params.id, 'Timesheet');
   const reason = str(req.body?.reason);
   if (!reason) throw new HttpError(400, 'Reason is required.', { reason: 'Reason is required.' });
+  if (reason.length > MAX_DESCRIPTION) throw new HttpError(400, 'The reason is too long.', { reason: `Use at most ${MAX_DESCRIPTION} characters.` });
   const ts = await withTransaction(async (session) => {
     const before = await lockDoc<WorkActivityTimesheetLean>(TimesheetModel, { organisationId: user.organisationId, _id: id }, session);
     if (!before) throw new HttpError(404, 'Timesheet not found.');
@@ -802,6 +803,8 @@ approvalsRouter.post('/modify', async (req, res) => {
   const org = user.organisationId;
   const reason = str(req.body?.reason);
   if (!reason) throw new HttpError(400, 'A reason is required to modify hours.', { reason: 'A reason is required to modify hours.' });
+  // Stored as the entry's manager comment, so it gets the same limit as a review comment.
+  if (reason.length > MAX_DESCRIPTION) throw new HttpError(400, 'The reason is too long.', { reason: `Use at most ${MAX_DESCRIPTION} characters.` });
   const [settings, policy] = await Promise.all([readSettings(org), readPolicy(org)]);
   const hours = validateHours(req.body?.hours, settings.hourIncrement);
   const ts = await withTransaction(async (session) => {

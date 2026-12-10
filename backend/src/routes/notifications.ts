@@ -118,7 +118,8 @@ notificationsRouter.patch('/:id', async (req, res) => {
   try {
     await TimesheetNotificationRead.updateOne(filter, { $set: { read } }, { upsert: true });
   } catch (err) {
-    if (!uniqueViolation(err)) throw err;
+    // uniqueViolation returns null for "not a duplicate", but may return '' for a duplicate with no index details.
+    if (uniqueViolation(err) === null) throw err;
     await TimesheetNotificationRead.updateOne(filter, { $set: { read } });
   }
   res.json({ id, read });

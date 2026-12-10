@@ -37,10 +37,15 @@ function assertNotLockedOut(key: string): void {
   }
 }
 
-function recordFailure(key: string): void {
+/**
+ * Counts an attempt *before* the password is checked. The lockout check and this increment run in the
+ * same synchronous step, so parallel requests cannot all slip past the limit while bcrypt runs.
+ * A successful sign-in clears the count again. Expired entries were already removed by assertNotLockedOut.
+ */
+function recordAttempt(key: string): void {
   const entry = failures.get(key);
-  if (!entry || Date.now() - entry.first > LOCKOUT_MS) failures.set(key, { count: 1, first: Date.now() });
-  else entry.count += 1;
+  if (entry) entry.count += 1;
+  else failures.set(key, { count: 1, first: Date.now() });
 }
 
 // A real hash to compare against when the email is unknown, so response time does not reveal which emails exist.
@@ -130,9 +135,11 @@ authRouter.get('/keka/callback', async (req, res) => {
   const query = req.query as Record<string, unknown>;
   try {
     if (query.error) throw new KekaSignInError('keka-cancelled');
-    const expected = cookieValue(req.headers.cookie, KEKA_COOKIE);
-    const state = typeof query.state === 'string' ? query.state : '';
-    const matches = !!expected && state.length === expected.length && timingSafeEqual(Buffer.from(state), Buffer.from(expected));
+    const expected = Buffer.from(cookieValue(req.headers.cookie, KEKA_COOKIE));
+    const state = Buffer.from(typeof query.state === 'string' ? query.state : '');
+    // Compare byte lengths, not string lengths: timingSafeEqual throws on buffers of different sizes,
+    // which a non-ASCII state of the same character count would otherwise trigger.
+    const matches = expected.length > 0 && state.length === expected.length && timingSafeEqual(state, expected);
     if (!matches) throw new KekaSignInError('keka-expired');
     const email = await kekaVerifiedEmail(typeof query.code === 'string' ? query.code : '');
     // Keka confirms who the person is; the timesheet account (created by the administrator) decides what they can do.
@@ -219,14 +226,12 @@ authRouter.post('/login', async (req, res) => {
 
   const key = throttleKey(req.ip, email);
   assertNotLockedOut(key);
+  recordAttempt(key);
 
   // Emails are stored lower-case, so this exact match is case-insensitive.
   const row = await EmployeeModel.findOne({ email }).lean<EmployeeLean>();
   const valid = await bcrypt.compare(password, row?.passwordHash ?? DUMMY_HASH);
-  if (!row || !valid) {
-    recordFailure(key);
-    throw new HttpError(401, 'Invalid email or password.');
-  }
+  if (!row || !valid) throw new HttpError(401, 'Invalid email or password.');
   failures.delete(key);
   // Only revealed after the correct password, so it does not leak which accounts exist.
   if (row.status !== 'active') throw new HttpError(403, 'Your account is inactive. Contact your administrator.');

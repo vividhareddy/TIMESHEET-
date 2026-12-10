@@ -143,13 +143,28 @@ projectsRouter.put('/:id', requireRole('admin'), async (req, res) => {
   const org = currentUser(res).organisationId;
   const id = assertId(req.params.id, 'Project');
   const p = await validateProject(org, req.body);
-  let doc: ProjectLean | null;
+  let doc: ProjectLean;
   try {
-    doc = await Project.findOneAndUpdate({ organisationId: org, _id: id }, { $set: p }, { returnDocument: 'after', runValidators: true }).lean<ProjectLean>();
+    doc = await withTransaction(async (session) => {
+      // Allocations are validated against the project's dates while holding a lock on the project
+      // (routes/allocations.ts), so take the same lock here: the two checks cannot interleave.
+      if (!(await lockDoc(Project, { organisationId: org, _id: id }, session))) throw new HttpError(404, 'Project not found.');
+      // Every allocation must stay inside the project's dates, so the project cannot be shrunk around them.
+      const outside = await AllocationModel.exists({
+        projectId: id,
+        $or: [{ startDate: { $lt: p.startDate } }, { endDate: { $gt: p.endDate } }],
+      }).session(session);
+      if (outside) {
+        throw new HttpError(409, 'Some allocations fall outside these dates. Shorten or remove them first.', {
+          endDate: 'Allocations to this project fall outside these dates.',
+        });
+      }
+      const updated = await Project.findOneAndUpdate({ organisationId: org, _id: id }, { $set: p }, { session, returnDocument: 'after', runValidators: true }).lean<ProjectLean>();
+      return updated!;
+    });
   } catch (err) {
     throw duplicateError(err);
   }
-  if (!doc) throw new HttpError(404, 'Project not found.');
   res.json(toProject(doc));
 });
 
@@ -178,7 +193,9 @@ projectsRouter.patch('/:id/overtime-acceptance', async (req, res) => {
     { $set: { overtimeAccepted } },
     { returnDocument: 'after' },
   ).lean<ProjectLean>();
-  res.json(toProject(doc!));
+  // Deleted between the permission check and the update.
+  if (!doc) throw new HttpError(404, 'Project not found.');
+  res.json(toProject(doc));
 });
 
 /** DELETE /api/projects/:id */
