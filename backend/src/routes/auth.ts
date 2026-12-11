@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
+import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
 import { KekaSignInError, kekaAuthorizeUrl, kekaSsoReady, kekaVerifiedEmail } from '../keka.js';
 import { withTransaction } from '../mongo.js';
@@ -154,6 +155,58 @@ authRouter.get('/keka/callback', async (req, res) => {
   } catch (err) {
     const code = err instanceof KekaSignInError ? err.code : 'keka-failed';
     if (!(err instanceof KekaSignInError)) console.error('[auth] Keka sign-in failed:', err);
+    res.redirect(302, backToLogin({ signin_error: code }));
+  }
+});
+
+// ------------------------------------------------------- Sign in from the LMS
+
+/** Tickets the LMS signs (lms/backend/src/timesheet_sso.py → launch_ticket) for its "Timesheet" link. */
+const LMS_LAUNCH_ISSUER = 'shimentox-lms';
+const LMS_LAUNCH_AUDIENCE = 'timesheet-api';
+
+/**
+ * GET /api/auth/lms/callback?ticket=<JWT> — the LMS's "Timesheet" link: the person is already signed in to the LMS,
+ * which vouches for their email with a one-minute HS256 ticket signed with LMS_SSO_SECRET. The matching active
+ * employee gets a timesheet session, handed to the page with the same one-time code as a Keka sign-in, so it
+ * works in any tab (the timesheet token otherwise lives in the tab where the person signed in).
+ */
+authRouter.get('/lms/callback', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    if (!config.lms.ssoSecret) throw new KekaSignInError('lms-not-configured');
+    let claims: jwt.JwtPayload;
+    try {
+      claims = jwt.verify(typeof req.query.ticket === 'string' ? req.query.ticket : '', config.lms.ssoSecret, {
+        algorithms: ['HS256'], issuer: LMS_LAUNCH_ISSUER, audience: LMS_LAUNCH_AUDIENCE, clockTolerance: 30,
+      }) as jwt.JwtPayload;
+    } catch {
+      throw new KekaSignInError('lms-expired');
+    }
+    const email = typeof claims.email === 'string' ? claims.email.trim().toLowerCase() : '';
+    if (!email || typeof claims.jti !== 'string' || typeof claims.exp !== 'number') throw new KekaSignInError('lms-expired');
+    const row = await EmployeeModel.findOne({ email }).lean<EmployeeLean>();
+    if (!row) throw new KekaSignInError('lms-not-employee');
+    if (row.status !== 'active') throw new KekaSignInError('keka-inactive');
+    const { token, expiresAt } = signToken(row._id, false);
+    // Single use: the ticket's id is recorded until it expires, so a copied link cannot open a second session.
+    // The "lms-ticket:" prefix keeps this marker out of reach of /keka/exchange, whose keys are bare hashes.
+    try {
+      await KekaSignInCode.create({
+        _id: `lms-ticket:${kekaCodeKey(claims.jti)}`, employeeId: row._id, token: 'used', tokenExpiresAt: expiresAt,
+        expiresAt: new Date((claims.exp + 60) * 1000),
+      });
+    } catch (err) {
+      if (uniqueViolation(err)) throw new KekaSignInError('lms-expired');
+      throw err;
+    }
+    await EmployeeModel.updateOne({ _id: row._id }, { $set: { lastLoginAt: new Date() } }, { timestamps: false });
+    const code = randomBytes(32).toString('base64url');
+    await KekaSignInCode.create({ _id: kekaCodeKey(code), employeeId: row._id, token, tokenExpiresAt: expiresAt, expiresAt: new Date(Date.now() + KEKA_CODE_TTL_MS) });
+    res.redirect(302, backToLogin({ keka_code: code }));
+  } catch (err) {
+    const code = err instanceof KekaSignInError ? err.code : 'lms-failed';
+    if (!(err instanceof KekaSignInError)) console.error('[auth] Sign-in from the LMS failed:', err);
     res.redirect(302, backToLogin({ signin_error: code }));
   }
 });

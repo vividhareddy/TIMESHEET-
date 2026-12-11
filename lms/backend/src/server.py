@@ -13,7 +13,7 @@ import threading
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit, unquote, parse_qs
+from urllib.parse import urlsplit, unquote, parse_qs, urlencode
 from deadlines import IST
 
 from pymongo.errors import PyMongoError
@@ -337,6 +337,17 @@ class PortalHandler(SimpleHTTPRequestHandler):
         db.commit()
         return self.redirect(f'{base_path()}/', self.session_cookie(raw, lifetime))
 
+    def timesheet_launch(self, user):
+        """The sidebar's "Timesheet" link: opens the timesheet already signed in as this LMS user (a one-minute ticket
+        the timesheet checks at /api/auth/lms/callback). Without an LMS session, or with single sign-on off, it simply
+        opens the timesheet, which shows its own sign-in page."""
+        if not timesheet_sso.enabled():
+            return self.redirect(f'{base_path()}/')
+        if not user or user.get('must_change_password'):
+            return self.redirect(timesheet_sso.timesheet_url() + '/')
+        ticket = timesheet_sso.launch_ticket(user['email'])
+        return self.redirect(f"{timesheet_sso.timesheet_url()}/api/auth/lms/callback?{urlencode({'ticket': ticket})}")
+
     def do_GET(self):
         path = urlsplit(self.path).path
         if path.startswith('/api/'):
@@ -483,6 +494,8 @@ class PortalHandler(SimpleHTTPRequestHandler):
             return self.keka_callback(db, user, query)
         elif method == 'GET' and path == '/api/auth/timesheet':
             return self.timesheet_sign_in(db, user, query)
+        elif method == 'GET' and path == '/api/auth/timesheet/launch':
+            return self.timesheet_launch(user)
         elif method == 'POST' and path in ('/api/auth/login', '/api/auth/register'):
             payload, raw, lifetime = authenticate(db, data, self.client_ip(), path.endswith('register'))
             if user:

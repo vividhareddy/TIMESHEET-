@@ -39,7 +39,9 @@ function sidebarNavigation(active){
 // timesheet opens already signed in. Only shown when the LMS is connected to a timesheet (session.timesheetUrl).
 function timesheetLink(){
   if(!timesheetSignIn)return '';
-  return `<a href="${esc(timesheetSignIn)}" class="nav-external" target="_blank" rel="noopener" title="Open the timesheet portal in a new tab">${icon('clock')}<span>Timesheet</span>${icon('external')}</a>`;
+  // Goes through the LMS server (api/auth/timesheet/launch), which hands the timesheet a one-minute sign-in ticket
+  // for this user: the timesheet tab opens signed in even though its own sign-in belongs to another tab.
+  return `<a href="api/auth/timesheet/launch" class="nav-external" target="_blank" rel="noopener" title="Open the timesheet portal in a new tab">${icon('clock')}<span>Timesheet</span>${icon('external')}</a>`;
 }
 // Entrance motion (polish.css) plays when the page changes, not when the same page re-renders after a click or data load.
 let lastRenderedPage=null,enterTimer=null,countedStats=new Set();

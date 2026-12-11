@@ -26,7 +26,12 @@ export type KekaErrorCode =
   | 'keka-not-employee'
   | 'keka-inactive'
   | 'keka-unreachable'
-  | 'keka-failed';
+  | 'keka-failed'
+  // Sign-in from the LMS's "Timesheet" link (routes/auth.ts → /api/auth/lms/callback) reuses this hand-off.
+  | 'lms-not-configured'
+  | 'lms-expired'
+  | 'lms-not-employee'
+  | 'lms-failed';
 
 /** A Keka sign-in that cannot continue. The code is shown on the login page as a fixed message. */
 export class KekaSignInError extends Error {

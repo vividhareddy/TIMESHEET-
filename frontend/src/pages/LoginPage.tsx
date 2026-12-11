@@ -262,6 +262,11 @@ const KEKA_SIGNIN_ERRORS: Record<string, string> = {
   'keka-inactive': 'Your account is not active. Contact HR or your administrator.',
   'keka-unreachable': 'Keka could not be reached right now. Please try again in a few minutes.',
   'keka-failed': 'Keka sign-in could not be completed. Please try again.',
+  // From the LMS's "Timesheet" link (backend routes/auth.ts → /api/auth/lms/callback).
+  'lms-not-configured': 'Signing in from the LMS is not set up yet. Sign in with your email and password.',
+  'lms-expired': 'Your sign-in link from the LMS has expired or was already used. Click Timesheet in the LMS again.',
+  'lms-not-employee': 'Your LMS account has no matching timesheet account. Contact your administrator.',
+  'lms-failed': 'Signing in from the LMS could not be completed. Please try again.',
 };
 
 /**
@@ -325,7 +330,7 @@ function LoginForm() {
   // Coming back from Keka: finish the sign-in, or explain why it failed.
   useEffect(() => {
     const { code, error: kekaError } = takeKekaReturn();
-    if (kekaError) setError({ tone: 'danger', title: 'Keka sign-in failed', message: KEKA_SIGNIN_ERRORS[kekaError] ?? KEKA_SIGNIN_ERRORS['keka-failed']! });
+    if (kekaError) setError({ tone: 'danger', title: kekaError.startsWith('lms-') ? 'Sign-in from the LMS failed' : 'Keka sign-in failed', message: KEKA_SIGNIN_ERRORS[kekaError] ?? KEKA_SIGNIN_ERRORS['keka-failed']! });
     if (!code || kekaExchangeStarted) return;
     kekaExchangeStarted = true;
     setKekaBusy(true);

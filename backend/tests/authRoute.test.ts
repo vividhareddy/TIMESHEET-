@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import jwt from 'jsonwebtoken';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -35,12 +36,13 @@ const publicUser = (over: Record<string, unknown> = {}) => ({
   status: 'active', weeklyCapacity: 40, joinDate: '2026-01-05', ...over,
 });
 
+const LMS_SECRET = 'lms-sso-secret-for-tests-0123456789abcdef';
 const sha = (code: string) => createHash('sha256').update(code).digest('base64url');
 
 // ------------------------------------------------------------------ mocks
 
 const m = vi.hoisted(() => ({
-  config: { publicUrls: { api: 'http://api.test', app: 'http://app.test' } },
+  config: { publicUrls: { api: 'http://api.test', app: 'http://app.test' }, lms: { ssoSecret: '' } },
   session: { id: 'fake-session' },
   user: null as null | Record<string, unknown>,
   bcrypt: {
@@ -169,6 +171,7 @@ beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   m.config.publicUrls.api = 'http://api.test';
+  m.config.lms.ssoSecret = LMS_SECRET;
   m.user = null;
 
   m.signToken.mockImplementation((id: string, remember: boolean) => ({ token: `token-${id}-${remember}`, expiresAt: '2026-12-11T09:00:00.000Z' }));
@@ -609,5 +612,62 @@ describe('POST /api/auth/keka/exchange', () => {
     const res = await call('POST', '/keka/exchange', { code: 'c' });
     expect(res.status).toBe(403);
     expect(res.body).toEqual({ message: 'Your account is inactive. Contact your administrator.' });
+  });
+});
+
+describe('GET /api/auth/lms/callback', () => {
+  const ticket = (claims: Record<string, unknown> = {}, opts: jwt.SignOptions = {}, secret = LMS_SECRET) =>
+    jwt.sign({ email: 'Asha@Acme.test', ...claims }, secret, {
+      algorithm: 'HS256', issuer: 'shimentox-lms', audience: 'timesheet-api', jwtid: 'ticket-1', expiresIn: 60, ...opts,
+    });
+  const callback = (t: string) => call('GET', `/lms/callback?ticket=${encodeURIComponent(t)}`);
+
+  it('signs the LMS user in to the timesheet with a one-time code', async () => {
+    const res = await callback(ticket());
+    expect(res.status).toBe(302);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const { keka_code: code } = redirectQuery(res.headers);
+    expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(m.EmployeeModel.findOne).toHaveBeenCalledWith({ email: 'asha@acme.test' });
+    expect(m.signToken).toHaveBeenCalledWith(EMP_ID, false);
+    // The ticket is recorded (single use) under a key /keka/exchange can never look up, then the code is stored.
+    expect(m.KekaSignInCode.create).toHaveBeenNthCalledWith(1, expect.objectContaining({ _id: `lms-ticket:${sha('ticket-1')}`, token: 'used' }));
+    expect(m.KekaSignInCode.create).toHaveBeenNthCalledWith(2, {
+      _id: sha(code!), employeeId: EMP_ID, token: `token-${EMP_ID}-false`,
+      tokenExpiresAt: '2026-12-11T09:00:00.000Z', expiresAt: new Date('2026-12-10T09:01:00Z'),
+    });
+  });
+
+  it('refuses a ticket that was already used', async () => {
+    m.KekaSignInCode.create.mockRejectedValueOnce(Object.assign(new Error('E11000 duplicate key error index: _id_'), { code: 11000 }));
+    const res = await callback(ticket());
+    expect(redirectQuery(res.headers)).toEqual({ signin_error: 'lms-expired' });
+    expect(m.KekaSignInCode.create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['the signature is wrong', () => ticket({}, {}, 'another-secret-another-secret-another'), 'lms-expired'],
+    ['it has expired', () => ticket({}, { expiresIn: -120 }), 'lms-expired'],
+    ['it is for another audience', () => ticket({}, { audience: 'shimentox-lms' }), 'lms-expired'],
+    ['it is from another issuer', () => ticket({}, { issuer: 'timesheet-api' }), 'lms-expired'],
+    ['it has no email', () => ticket({ email: '' }), 'lms-expired'],
+    ['it is not a JWT', () => 'nonsense', 'lms-expired'],
+  ])('redirects with an error when %s', async (_why, make, error) => {
+    const res = await callback(make());
+    expect(redirectQuery(res.headers)).toEqual({ signin_error: error });
+    expect(m.signToken).not.toHaveBeenCalled();
+  });
+
+  it('refuses an LMS user with no timesheet account, and an inactive employee', async () => {
+    m.EmployeeModel.findOne.mockImplementationOnce(() => query(null));
+    expect(redirectQuery((await callback(ticket())).headers)).toEqual({ signin_error: 'lms-not-employee' });
+    m.EmployeeModel.findOne.mockImplementationOnce(() => query(employeeRow({ status: 'inactive' })));
+    expect(redirectQuery((await callback(ticket({}, { jwtid: 'ticket-2' }))).headers)).toEqual({ signin_error: 'keka-inactive' });
+    expect(m.signToken).not.toHaveBeenCalled();
+  });
+
+  it('reports single sign-on as not set up without LMS_SSO_SECRET', async () => {
+    m.config.lms.ssoSecret = '';
+    expect(redirectQuery((await callback(ticket())).headers)).toEqual({ signin_error: 'lms-not-configured' });
   });
 });

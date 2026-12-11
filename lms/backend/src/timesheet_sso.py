@@ -89,6 +89,29 @@ def verify_ticket(ticket):
     return {**claims, 'email': email}
 
 
+LAUNCH_ISSUER = 'shimentox-lms'
+LAUNCH_AUDIENCE = 'timesheet-api'
+LAUNCH_LIFETIME = 60
+
+
+def _b64encode(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b'=').decode()
+
+
+def launch_ticket(email):
+    """The reverse direction: a one-minute, single-use HS256 ticket for the "Timesheet" link, vouching that this LMS
+    user is signed in. The timesheet checks it at /api/auth/lms/callback and signs in the employee with that email."""
+    key = secret()
+    if not key:
+        raise SignInError('timesheet-not-configured')
+    stamp = int(time.time())
+    header = _b64encode(json.dumps({'alg': 'HS256', 'typ': 'JWT'}, separators=(',', ':')).encode())
+    payload = _b64encode(json.dumps({'iss': LAUNCH_ISSUER, 'aud': LAUNCH_AUDIENCE, 'email': email, 'jti': uid(),
+                                     'iat': stamp, 'exp': stamp + LAUNCH_LIFETIME}, separators=(',', ':')).encode())
+    signature = _b64encode(hmac.new(key.encode(), f'{header}.{payload}'.encode(), hashlib.sha256).digest())
+    return f'{header}.{payload}.{signature}'
+
+
 def _department(db, name):
     name = (name or '').strip()[:80]
     if len(name) < 2:
