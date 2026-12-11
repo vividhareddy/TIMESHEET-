@@ -247,7 +247,13 @@ describe('POST /api/auth/setup', () => {
     expect(res.status).toBe(409);
     expect(res.body).toEqual({ message: 'Setup has already been completed. Please sign in.' });
     expect(m.SystemFlag.create).not.toHaveBeenCalled();
+    expect(m.Organisation.create).not.toHaveBeenCalled();
+    expect(m.EmployeeModel.create).not.toHaveBeenCalled();
+    expect(m.signToken).not.toHaveBeenCalled();
+    expect(res.headers.get('set-cookie')).toBeNull();
   });
+
+  it.todo('F01: only an approved operator can initialize a fresh installation');
 
   describe('validation', () => {
     it('reports every missing field (no body)', async () => {
