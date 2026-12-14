@@ -12,7 +12,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 // ------------------------------------------------------------------ fixtures
 
 const SECRET = 'lms-sso-secret-at-least-32-characters-long';
-const LMS_URL = 'http://app.test/lms';
+const LMS_URL = 'https://lms.example.invalid/lms';
 const USER_ID = '00000000-0000-4000-8000-000000000011';
 const MANAGER_ID = '00000000-0000-4000-8000-000000000002';
 
@@ -91,7 +91,7 @@ beforeAll(async () => {
     res.status(500).json({ message: 'Something went wrong on the server. Please try again.' });
   });
   server = await new Promise<Server>((resolve) => {
-    const s = app.listen(0, () => resolve(s));
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/lms`;
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -103,7 +103,7 @@ afterAll(async () => {
 });
 
 async function call(method: string, path: string) {
-  const res = await fetch(base + path, { method });
+  const res = await fetch(base + path, { method, redirect: 'error' });
   const text = await res.text();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return { status: res.status, body: (text ? JSON.parse(text) : null) as any, headers: res.headers };
@@ -157,7 +157,7 @@ describe('POST /api/lms/launch', () => {
     expect(m.EmployeeModel.findById).not.toHaveBeenCalled();
   });
 
-  it('returns a signed, one-minute, single-use ticket with the person\'s details', async () => {
+  it('returns a signed, one-minute ticket with a unique ID and the person\'s details', async () => {
     m.reports = [{ email: 'r1@acme.test' }, { email: 'r2@acme.test' }];
     const res = await call('POST', '/launch');
     expect(res.status).toBe(200);
@@ -185,8 +185,8 @@ describe('POST /api/lms/launch', () => {
     expect(claims.jti).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it('never puts secrets or internal fields in the ticket', async () => {
-    m.user = signedInUser({ passwordHash: 'hashed:secret', organisationId: 'org-1' });
+  it('F02-T02 existing control: excludes password hash, organisation ID and phone', async () => {
+    m.user = signedInUser({ passwordHash: 'dummy-hash', organisationId: 'org-1', phone: 'dummy-phone' });
     const claims = ticketFrom((await call('POST', '/launch')).body.url);
     expect(claims).not.toHaveProperty('passwordHash');
     expect(claims).not.toHaveProperty('organisationId');
@@ -199,7 +199,7 @@ describe('POST /api/lms/launch', () => {
     expect(a.jti).not.toBe(b.jti);
   });
 
-  it('is rejected by the LMS once it has expired, or when signed with another secret', async () => {
+  it('the Node JWT verifier rejects expiry or a different signing key', async () => {
     const { url } = (await call('POST', '/launch')).body;
     const ticket = new URL(url).searchParams.get('ticket')!;
     vi.setSystemTime(new Date('2026-12-10T09:01:01Z'));
@@ -243,10 +243,24 @@ describe('POST /api/lms/launch', () => {
     expect(chain.limit).toHaveBeenCalledWith(500);
   });
 
-  it('URL-encodes the ticket so it survives as a query parameter', async () => {
+  it('F02-T01 current exposure: a signed credential is the sole launch query parameter', async () => {
     const { url } = (await call('POST', '/launch')).body;
+    expect([...new URL(url).searchParams.keys()]).toEqual(['ticket']);
     expect(url).toMatch(new RegExp(`^${LMS_URL.replace(/[.]/g, '\\.')}/api/auth/timesheet\\?ticket=[A-Za-z0-9_.-]+$`));
   });
+
+  it('F02-T02 current exposure: workforce claims can be read without the signing key', async () => {
+    m.reports = [{ email: 'synthetic-report@example.invalid' }];
+    const { url } = (await call('POST', '/launch')).body;
+    const claims = jwt.decode(new URL(url).searchParams.get('ticket')!) as jwt.JwtPayload;
+    expect(claims?.email === m.user?.email).toBe(true);
+    expect(claims?.employeeCode === m.user?.employeeCode).toBe(true);
+    expect(claims?.managerEmail === m.manager?.email).toBe(true);
+    expect(claims?.reportEmails?.[0] === m.reports[0]?.email).toBe(true);
+  });
+
+  it.todo('F02-T01 pending: launch URLs carry no bearer authentication credential');
+  it.todo('F02-T02 pending: the browser-visible handoff exposes no workforce claims');
 
   it('returns 500 (and no ticket) when the database lookup fails', async () => {
     m.EmployeeModel.find.mockImplementation(() => { throw new Error('db down'); });
