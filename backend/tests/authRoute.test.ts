@@ -23,6 +23,7 @@ const employeeRow = (over: Record<string, unknown> = {}) => ({
   name: 'Asha Rao',
   email: 'asha@acme.test',
   passwordHash: 'hashed:correct-password',
+  sessionVersion: 3,
   systemRole: 'associate',
   status: 'active',
   weeklyCapacity: 40,
@@ -37,12 +38,19 @@ const publicUser = (over: Record<string, unknown> = {}) => ({
 });
 
 const LMS_SECRET = 'lms-sso-secret-for-tests-0123456789abcdef';
+const JWT_SECRET = 'timesheet-session-secret-for-auth-route-tests';
+const handoffToken = (sessionVersion: number, subject = EMP_ID) => jwt.sign({ sessionVersion }, JWT_SECRET, {
+  algorithm: 'HS256', issuer: 'timesheet-api', subject, jwtid: 'test-handoff', expiresIn: '8h',
+});
 const sha = (code: string) => createHash('sha256').update(code).digest('base64url');
 
 // ------------------------------------------------------------------ mocks
 
 const m = vi.hoisted(() => ({
-  config: { publicUrls: { api: 'http://api.test', app: 'http://app.test' }, lms: { ssoSecret: '' } },
+  config: {
+    publicUrls: { api: 'http://api.test', app: 'http://app.test' }, lms: { ssoSecret: '' },
+    jwt: { secret: 'timesheet-session-secret-for-auth-route-tests' },
+  },
   session: { id: 'fake-session' },
   user: null as null | Record<string, unknown>,
   bcrypt: {
@@ -76,9 +84,11 @@ vi.mock('../src/mongo.js', async (importOriginal) => ({
   withTransaction: (fn: (s: unknown) => Promise<unknown>) => fn(m.session),
 }));
 
-vi.mock('../src/auth.js', async () => {
+vi.mock('../src/auth.js', async (importOriginal) => {
+  const { assertHandoffSession } = await importOriginal<typeof import('../src/auth.js')>();
   const { HttpError } = await import('../src/http.js');
   return {
+    assertHandoffSession,
     requireAuth: (_req: Request, res: Response, next: NextFunction) => {
       if (!m.user) throw new HttpError(401, 'Please sign in to continue.');
       res.locals.user = m.user;
@@ -137,7 +147,7 @@ beforeAll(async () => {
     res.status(500).json({ message: 'Something went wrong on the server. Please try again.' });
   });
   server = await new Promise<Server>((resolve) => {
-    const s = app.listen(0, () => resolve(s));
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/auth`;
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -191,7 +201,7 @@ beforeEach(() => {
   m.SystemFlag.create.mockResolvedValue([{ _id: 'setup' }]);
   m.KekaSignInCode.create.mockResolvedValue({});
   m.KekaSignInCode.findOneAndDelete.mockImplementation(() =>
-    query({ employeeId: EMP_ID, token: 'keka-token', tokenExpiresAt: '2026-12-11T09:00:00.000Z' }));
+    query({ employeeId: EMP_ID, token: handoffToken(3), tokenExpiresAt: '2026-12-11T09:00:00.000Z' }));
 });
 
 // ============================================================ setup-status
@@ -238,7 +248,7 @@ describe('POST /api/auth/setup', () => {
       }],
       { session: m.session },
     );
-    expect(m.signToken).toHaveBeenCalledWith(EMP_ID, false);
+    expect(m.signToken).toHaveBeenCalledWith(EMP_ID, false, undefined);
   });
 
   it('refuses once an organisation already exists', async () => {
@@ -347,9 +357,24 @@ describe('POST /api/auth/login', () => {
 
   it('issues a long-lived token only when rememberMe is exactly true', async () => {
     await login(freshEmail(), 'correct-password', { rememberMe: true });
-    expect(m.signToken).toHaveBeenLastCalledWith(EMP_ID, true);
+    expect(m.signToken).toHaveBeenLastCalledWith(EMP_ID, true, 3);
     await login(freshEmail(), 'correct-password', { rememberMe: 'true' });
-    expect(m.signToken).toHaveBeenLastCalledWith(EMP_ID, false);
+    expect(m.signToken).toHaveBeenLastCalledWith(EMP_ID, false, 3);
+  });
+
+  it('signs with the same employee snapshot that supplied the password hash', async () => {
+    const authenticatedRow = employeeRow();
+    m.EmployeeModel.findOne.mockImplementationOnce(() => query(authenticatedRow));
+    m.EmployeeModel.updateOne.mockImplementationOnce(async () => {
+      // A concurrent reset changes subsequent reads, but the old password was checked against version 3.
+      m.EmployeeModel.findOne.mockImplementation(() => query(employeeRow({ sessionVersion: 4 })));
+      return { modifiedCount: 1 };
+    });
+
+    const res = await call('POST', '/login', { email: authenticatedRow.email, password: 'correct-password' });
+    expect(res.status).toBe(200);
+    expect(m.EmployeeModel.findOne).toHaveBeenCalledOnce();
+    expect(m.signToken).toHaveBeenCalledWith(EMP_ID, false, 3);
   });
 
   it('validates the email and password', async () => {
@@ -518,7 +543,7 @@ describe('GET /api/auth/keka/callback', () => {
     expect(m.kekaVerifiedEmail).toHaveBeenCalledWith('keka-auth-code');
     expect(m.EmployeeModel.findOne).toHaveBeenCalledWith({ email: 'asha@acme.test' });
     expect(m.EmployeeModel.updateOne).toHaveBeenCalledWith({ _id: EMP_ID }, { $set: { lastLoginAt: expect.any(Date) } }, { timestamps: false });
-    expect(m.signToken).toHaveBeenCalledWith(EMP_ID, false);
+    expect(m.signToken).toHaveBeenCalledWith(EMP_ID, false, 3);
     // Only a hash of the code is stored, and it expires after one minute.
     expect(m.KekaSignInCode.create).toHaveBeenCalledWith({
       _id: sha(code!), employeeId: EMP_ID, token: `token-${EMP_ID}-false`,
@@ -585,7 +610,7 @@ describe('POST /api/auth/keka/exchange', () => {
   it('exchanges a valid code for the token and user (consuming it)', async () => {
     const res = await call('POST', '/keka/exchange', { code: '  one-time-code ' });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ token: 'keka-token', expiresAt: '2026-12-11T09:00:00.000Z', user: publicUser() });
+    expect(res.body).toEqual({ token: handoffToken(3), expiresAt: '2026-12-11T09:00:00.000Z', user: publicUser() });
     expect(m.KekaSignInCode.findOneAndDelete).toHaveBeenCalledWith({ _id: sha('one-time-code'), expiresAt: { $gt: new Date('2026-12-10T09:00:00Z') } });
     expect(m.EmployeeModel.findById).toHaveBeenCalledWith(EMP_ID);
   });
@@ -619,6 +644,22 @@ describe('POST /api/auth/keka/exchange', () => {
     expect(res.status).toBe(403);
     expect(res.body).toEqual({ message: 'Your account is inactive. Contact your administrator.' });
   });
+
+  it('rejects a pending handoff after the employee session version advances', async () => {
+    m.EmployeeModel.findById.mockImplementation(() => query(employeeRow({ sessionVersion: 4 })));
+    const res = await call('POST', '/keka/exchange', { code: 'one-time-code' });
+    expect(res.status).toBe(401);
+    expect(res.body).not.toHaveProperty('token');
+    expect(m.KekaSignInCode.findOneAndDelete).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a stored handoff token for another employee', async () => {
+    m.KekaSignInCode.findOneAndDelete.mockImplementation(() =>
+      query({ employeeId: EMP_ID, token: handoffToken(3, 'different-employee') }));
+    const res = await call('POST', '/keka/exchange', { code: 'one-time-code' });
+    expect(res.status).toBe(401);
+    expect(res.body).not.toHaveProperty('token');
+  });
 });
 
 describe('GET /api/auth/lms/callback', () => {
@@ -635,7 +676,7 @@ describe('GET /api/auth/lms/callback', () => {
     const { keka_code: code } = redirectQuery(res.headers);
     expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(m.EmployeeModel.findOne).toHaveBeenCalledWith({ email: 'asha@acme.test' });
-    expect(m.signToken).toHaveBeenCalledWith(EMP_ID, false);
+    expect(m.signToken).toHaveBeenCalledWith(EMP_ID, false, 3);
     // The ticket is recorded (single use) under a key /keka/exchange can never look up, then the code is stored.
     expect(m.KekaSignInCode.create).toHaveBeenNthCalledWith(1, expect.objectContaining({ _id: `lms-ticket:${sha('ticket-1')}`, token: 'used' }));
     expect(m.KekaSignInCode.create).toHaveBeenNthCalledWith(2, {
@@ -651,12 +692,26 @@ describe('GET /api/auth/lms/callback', () => {
     expect(m.KekaSignInCode.create).toHaveBeenCalledTimes(1);
   });
 
+  it('reports an unexpected ticket-store failure without issuing a handoff code', async () => {
+    m.KekaSignInCode.create.mockRejectedValueOnce(new Error('synthetic write failure'));
+    const res = await callback(ticket());
+    expect(redirectQuery(res.headers)).toEqual({ signin_error: 'lms-failed' });
+    expect(m.KekaSignInCode.create).toHaveBeenCalledOnce();
+  });
+
+  it('requires a ticket in the callback URL', async () => {
+    const res = await call('GET', '/lms/callback');
+    expect(redirectQuery(res.headers)).toEqual({ signin_error: 'lms-expired' });
+    expect(m.signToken).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['the signature is wrong', () => ticket({}, {}, 'another-secret-another-secret-another'), 'lms-expired'],
     ['it has expired', () => ticket({}, { expiresIn: -120 }), 'lms-expired'],
     ['it is for another audience', () => ticket({}, { audience: 'shimentox-lms' }), 'lms-expired'],
     ['it is from another issuer', () => ticket({}, { issuer: 'timesheet-api' }), 'lms-expired'],
     ['it has no email', () => ticket({ email: '' }), 'lms-expired'],
+    ['its email claim is not a string', () => ticket({ email: 123 }), 'lms-expired'],
     ['it is not a JWT', () => 'nonsense', 'lms-expired'],
   ])('redirects with an error when %s', async (_why, make, error) => {
     const res = await callback(make());

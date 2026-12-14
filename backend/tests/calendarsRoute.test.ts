@@ -44,6 +44,8 @@ const m = vi.hoisted(() => ({
   WorkLocation: { exists: vi.fn() },
 }));
 
+vi.mock('../src/config.js', () => ({ config: {} }));
+
 vi.mock('../src/mongo.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/mongo.js')>()),
   withTransaction: (fn: (s: unknown) => Promise<unknown>) => fn(m.session),

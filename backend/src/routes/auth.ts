@@ -5,7 +5,7 @@ import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
 import { KekaSignInError, kekaAuthorizeUrl, kekaSsoReady, kekaVerifiedEmail } from '../keka.js';
 import { withTransaction } from '../mongo.js';
-import { currentUser, requireAuth, revokeToken, signToken } from '../auth.js';
+import { assertHandoffSession, currentUser, requireAuth, revokeToken, signToken } from '../auth.js';
 import { EMAIL_RE, HttpError, assertValid, passwordProblem, str, uniqueViolation } from '../http.js';
 import { EmployeeModel, employeeFromDoc, type EmployeeLean } from '../models/employee.js';
 import { Organisation, SystemFlag } from '../models/organisation.js';
@@ -148,7 +148,7 @@ authRouter.get('/keka/callback', async (req, res) => {
     if (!row) throw new KekaSignInError('keka-not-employee');
     if (row.status !== 'active') throw new KekaSignInError('keka-inactive');
     await EmployeeModel.updateOne({ _id: row._id }, { $set: { lastLoginAt: new Date() } }, { timestamps: false });
-    const { token, expiresAt } = signToken(row._id, false);
+    const { token, expiresAt } = signToken(row._id, false, row.sessionVersion);
     const code = randomBytes(32).toString('base64url');
     await KekaSignInCode.create({ _id: kekaCodeKey(code), employeeId: row._id, token, tokenExpiresAt: expiresAt, expiresAt: new Date(Date.now() + KEKA_CODE_TTL_MS) });
     res.redirect(302, backToLogin({ keka_code: code }));
@@ -188,7 +188,7 @@ authRouter.get('/lms/callback', async (req, res) => {
     const row = await EmployeeModel.findOne({ email }).lean<EmployeeLean>();
     if (!row) throw new KekaSignInError('lms-not-employee');
     if (row.status !== 'active') throw new KekaSignInError('keka-inactive');
-    const { token, expiresAt } = signToken(row._id, false);
+    const { token, expiresAt } = signToken(row._id, false, row.sessionVersion);
     // Single use: the ticket's id is recorded until it expires, so a copied link cannot open a second session.
     // The "lms-ticket:" prefix keeps this marker out of reach of /keka/exchange, whose keys are bare hashes.
     try {
@@ -224,6 +224,7 @@ authRouter.post('/keka/exchange', async (req, res) => {
   const row = await EmployeeModel.findById(entry.employeeId).lean<EmployeeLean>();
   if (!row) throw new HttpError(401, 'Your Keka sign-in has expired. Please sign in again.');
   if (row.status !== 'active') throw new HttpError(403, 'Your account is inactive. Contact your administrator.');
+  assertHandoffSession(entry.token, row);
   res.json({ token: entry.token, expiresAt: entry.tokenExpiresAt, user: employeeFromDoc(row) });
 });
 
@@ -253,7 +254,7 @@ authRouter.post('/setup', async (req, res) => {
       return { organisation: { id: org!._id, name: org!.name }, admin: emp!.toObject() as unknown as EmployeeLean };
     });
     console.log(`[auth] Organisation "${organisation.name}" created with administrator ${admin.email}.`);
-    const { token, expiresAt } = signToken(admin._id, false);
+    const { token, expiresAt } = signToken(admin._id, false, admin.sessionVersion);
     res.status(201).json({ token, expiresAt, user: employeeFromDoc(admin), organisation });
   } catch (err) {
     const index = uniqueViolation(err);
@@ -290,7 +291,7 @@ authRouter.post('/login', async (req, res) => {
   if (row.status !== 'active') throw new HttpError(403, 'Your account is inactive. Contact your administrator.');
 
   await EmployeeModel.updateOne({ _id: row._id }, { $set: { lastLoginAt: new Date() } }, { timestamps: false });
-  const { token, expiresAt } = signToken(row._id, rememberMe);
+  const { token, expiresAt } = signToken(row._id, rememberMe, row.sessionVersion);
   res.json({ token, expiresAt, user: employeeFromDoc(row) });
 });
 

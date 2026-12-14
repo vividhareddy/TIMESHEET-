@@ -35,9 +35,10 @@ describe('employeeFromDoc', () => {
     expect(emp.managerId).toBeNull();
   });
 
-  it('never exposes the password hash', () => {
-    const emp = employeeFromDoc(leanEmployee({ passwordHash: 'super-secret-hash' }));
+  it('keeps the password hash and session version private', () => {
+    const emp = employeeFromDoc(leanEmployee({ passwordHash: 'super-secret-hash', sessionVersion: 3 }));
     expect(emp).not.toHaveProperty('passwordHash');
+    expect(emp).not.toHaveProperty('sessionVersion');
   });
 });
 
@@ -77,6 +78,14 @@ describe('EmployeeModel schema validation', () => {
 
   it('defaults status to active', () => {
     expect(doc().status).toBe('active');
+  });
+
+  it('defaults the session version to zero', () => {
+    expect(doc().sessionVersion).toBe(0);
+  });
+
+  it.each([-1, 0.5, Number.MAX_SAFE_INTEGER + 1])('rejects invalid session version %s', async (sessionVersion) => {
+    await expect(doc({ sessionVersion }).validate()).rejects.toThrow('sessionVersion');
   });
 
   it('lower-cases the email', () => {

@@ -58,6 +58,8 @@ const m = vi.hoisted(() => ({
   withTransaction: vi.fn(),
 }));
 
+vi.mock('../src/config.js', () => ({ config: {} }));
+
 vi.mock('../src/mongo.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/mongo.js')>()),
   withTransaction: m.withTransaction,

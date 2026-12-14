@@ -12,6 +12,7 @@ interface TokenClaims {
   sub: string;
   jti: string;
   exp: number;
+  sessionVersion?: number;
 }
 
 /** The signed-in employee, loaded fresh from the database on every request. */
@@ -19,18 +20,22 @@ export interface AuthUser extends Employee {
   organisationId: string;
 }
 
-/**
- * Signs a JWT for an employee. The token only identifies the user (sub) and itself (jti);
- * role and status are always read from the database, so changes take effect immediately.
- */
-export function signToken(employeeId: string, rememberMe: boolean): { token: string; expiresAt: string } {
-  const expiresIn = (rememberMe ? config.jwt.rememberExpiresIn : config.jwt.expiresIn) as jwt.SignOptions['expiresIn'];
-  const token = jwt.sign({}, config.jwt.secret, {
+// Only an absent version is legacy. Corrupt or malformed values fail closed.
+function sessionVersion(value: unknown): number {
+  if (value === undefined) return 0;
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
+  throw new HttpError(401, 'Your session is not valid. Please sign in again.');
+}
+
+/** Signs with the employee snapshot used at sign-in. Role and status are read on each request. */
+export function signToken(employeeId: string, rememberMe: boolean, version: number | undefined): { token: string; expiresAt: string } {
+  const expiresIn = (rememberMe ? config.jwt.rememberExpiresIn : config.jwt.expiresIn) as NonNullable<jwt.SignOptions['expiresIn']>;
+  const token = jwt.sign({ sessionVersion: sessionVersion(version) }, config.jwt.secret, {
     algorithm: 'HS256',
     issuer: ISSUER,
     subject: employeeId,
     jwtid: randomUUID(),
-    ...(expiresIn !== undefined ? { expiresIn } : {}),
+    expiresIn,
   });
   const { exp } = jwt.decode(token) as TokenClaims;
   return { token, expiresAt: new Date(exp * 1000).toISOString() };
@@ -52,6 +57,19 @@ function verify(token: string): TokenClaims {
   }
 }
 
+function assertCurrentSession(claims: TokenClaims, employee: EmployeeLean): void {
+  if (sessionVersion(claims.sessionVersion) !== sessionVersion(employee.sessionVersion)) {
+    throw new HttpError(401, 'Your session has ended. Please sign in again.');
+  }
+}
+
+/** Checks a pre-signed JWT before the one-time sign-in exchange releases it. */
+export function assertHandoffSession(token: string, employee: EmployeeLean): void {
+  const claims = verify(token);
+  if (claims.sub !== employee._id) throw new HttpError(401, 'Your session is not valid. Please sign in again.');
+  assertCurrentSession(claims, employee);
+}
+
 /** Requires a valid, unrevoked JWT for an active employee; sets res.locals.user. */
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const token = bearerToken(req);
@@ -63,6 +81,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     RevokedToken.exists({ _id: claims.jti }),
   ]);
   if (!employee || revoked) throw new HttpError(401, 'Your session has ended. Please sign in again.');
+  assertCurrentSession(claims, employee);
   if (employee.status !== 'active') throw new HttpError(403, 'Your account is inactive. Contact your administrator.');
 
   res.locals.user = { ...employeeFromDoc(employee), organisationId: employee.organisationId } satisfies AuthUser;

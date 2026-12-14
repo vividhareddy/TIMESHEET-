@@ -38,7 +38,8 @@ export const computeAvailable =(b: Pick<BalanceLean, 'entitlement' | 'carriedFor
 
 /** Gets this employee/type/year's balance, creating it (with the type's entitlement and any carry-forward) the first time it's needed. */
 export async function ensureLeaveBalance(organisationId: string, employeeId: string, leaveTypeId: string, year: number, session: ClientSession): Promise<BalanceLean> {
-  const existing = await LeaveBalance.findOne({ organisationId, employeeId, leaveTypeId, year }).session(session).lean<BalanceLean>();
+  const scope = { organisationId, employeeId, leaveTypeId, year };
+  const existing = await LeaveBalance.findOne(scope).session(session).lean<BalanceLean>();
   if (existing) return existing;
 
   const leaveType = await LeaveType.findOne({ organisationId, _id: leaveTypeId }).session(session).lean<LeaveTypeLean>();
@@ -50,16 +51,22 @@ export async function ensureLeaveBalance(organisationId: string, employeeId: str
     if (prior) carriedForward = Math.max(0, Math.min(computeAvailable(prior), leaveType.maxCarryForward));
   }
 
+  let insertFailure: unknown;
   try {
-    const docs = await LeaveBalance.create([{ organisationId, employeeId, leaveTypeId, year, entitlement: leaveType.annualEntitlement, carriedForward, used: 0, pending: 0, adjusted: 0 }], { session });
-    if (!docs[0]) throw new Error('Could not create the leave balance.');
-    return docs[0].toObject() as unknown as BalanceLean;
-  } catch {
-    // Lost a create race to a concurrent request for the same (employee, type, year) — read what won.
-    const created = await LeaveBalance.findOne({ organisationId, employeeId, leaveTypeId, year }).session(session).lean<BalanceLean>();
-    if (!created) throw new Error('Could not create or find the leave balance.');
-    return created;
+    const [created] = await LeaveBalance.create(
+      [{ ...scope, entitlement: leaveType.annualEntitlement, carriedForward, used: 0, pending: 0, adjusted: 0 }],
+      { session },
+    );
+    if (created) return created.toObject() as unknown as BalanceLean;
+  } catch (error) {
+    if ((error as { code?: number } | null)?.code !== 11000) throw error;
+    insertFailure = error;
   }
+
+  // A duplicate key or an empty insert result warrants checking for the scoped balance again.
+  const created = await LeaveBalance.findOne(scope).session(session).lean<BalanceLean>();
+  if (!created) throw new Error('Could not create or find the leave balance.', { cause: insertFailure });
+  return created;
 }
 
 interface ApplyChangeParams {
@@ -82,8 +89,9 @@ export async function applyLeaveBalanceChange(params: ApplyChangeParams): Promis
   const { organisationId, employeeId, leaveTypeId, year, field, delta, type, reason, performedBy, leaveRequestGroupId, session } = params;
   const before = await ensureLeaveBalance(organisationId, employeeId, leaveTypeId, year, session);
   const previousBalance = computeAvailable(before);
-  await LeaveBalance.updateOne({ _id: before._id }, { $inc: { [field]: delta } }).session(session);
-  const newBalance = field === 'adjusted' ? previousBalance + delta : previousBalance - delta;
+  const { matchedCount } = await LeaveBalance.updateOne({ _id: before._id }, { $inc: { [field]: delta } }).session(session);
+  if (matchedCount !== 1) throw new Error('No leave balance matched the update.');
+  const newBalance = computeAvailable({ ...before, [field]: before[field] + delta });
 
   await LeaveBalanceTransaction.create(
     [{ organisationId, employeeId, leaveTypeId, year, type, amount: delta, previousBalance, newBalance, reason, performedBy, leaveRequestGroupId: leaveRequestGroupId ?? null }],

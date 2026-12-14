@@ -80,7 +80,7 @@ test('real MongoDB validator upgrade and mixed timesheet workflow', {
     });
     const request = async (actor, method, path, payload, expected = 200) => {
       const response = await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, {
-        method, headers: { Authorization: 'Bearer ' + signToken(actor.id, false).token, 'Content-Type': 'application/json' },
+        method, headers: { Authorization: 'Bearer ' + signToken(actor.id, false, undefined).token, 'Content-Type': 'application/json' },
         body: payload === undefined ? undefined : JSON.stringify(payload),
       });
       const output = await response.json();

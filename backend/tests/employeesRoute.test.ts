@@ -136,7 +136,7 @@ beforeAll(async () => {
     res.status(500).json({ message: 'Something went wrong on the server. Please try again.' });
   });
   server = await new Promise<Server>((resolve) => {
-    const s = app.listen(0, () => resolve(s));
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/employees`;
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -425,8 +425,8 @@ describe('PUT /api/employees/:id', () => {
     expect(res.body).toEqual({ message: 'Employee not found.' });
   });
 
-  it('updates the details without touching the password when none is given', async () => {
-    const res = await call('PUT', `/${EMP_ID}`, edit());
+  it.each([{}, { password: '' }])('keeps the password and version during a profile edit with %j', async (passwordInput) => {
+    const res = await call('PUT', `/${EMP_ID}`, edit({ ...passwordInput, sessionVersion: 42 }));
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ id: EMP_ID, name: 'Asha R', employeeCode: 'EMP0011' });
     expect(res.body).not.toHaveProperty('passwordHash');
@@ -435,20 +435,45 @@ describe('PUT /api/employees/:id', () => {
     expect(filter).toEqual({ organisationId: ORG, _id: EMP_ID });
     expect(update.$set).not.toHaveProperty('passwordHash');
     expect(update.$set).not.toHaveProperty('password');
+    expect(update.$set).not.toHaveProperty('sessionVersion');
+    expect(update).not.toHaveProperty('$inc');
     expect(update.$set).toMatchObject({ name: 'Asha R', country: 'IN', calendarId: CAL_DEFAULT });
     expect(options).toEqual({ session: m.session, returnDocument: 'after', runValidators: true });
     expect(m.EmployeeModel.findOneAndUpdate.mock.results[0]!.value.select).toHaveBeenCalledWith('-passwordHash');
   });
 
   it('resets the password when a new one is given', async () => {
-    await call('PUT', `/${EMP_ID}`, edit({ password: 'new-password' }));
+    const res = await call('PUT', `/${EMP_ID}`, edit({ password: 'new-password', sessionVersion: 42 }));
+    expect(res.status).toBe(200);
+    expect(res.body).not.toHaveProperty('passwordHash');
     expect(m.bcrypt.hash).toHaveBeenCalledWith('new-password', 12);
-    expect(m.EmployeeModel.findOneAndUpdate.mock.calls[0]![1].$set.passwordHash).toBe('hashed:new-password');
+    expect(res.body).not.toHaveProperty('sessionVersion');
+    expect(m.EmployeeModel.findOneAndUpdate).toHaveBeenCalledOnce();
+    const [filter, update, options] = m.EmployeeModel.findOneAndUpdate.mock.calls[0]!;
+    expect(filter).toEqual({ organisationId: ORG, _id: EMP_ID });
+    expect(update.$set.passwordHash).toBe('hashed:new-password');
+    expect(update.$set).not.toHaveProperty('sessionVersion');
+    expect(update.$inc).toEqual({ sessionVersion: 1 });
+    expect(options.session).toBe(m.session);
   });
 
   it('still validates a new password', async () => {
     const res = await call('PUT', `/${EMP_ID}`, edit({ password: 'short' }));
+    expect(res.status).toBe(400);
     expect(res.body.fieldErrors).toEqual({ password: 'Use at least 8 characters.' });
+    expect(m.bcrypt.hash).not.toHaveBeenCalled();
+    expect(m.EmployeeModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('returns an error when the atomic password reset write fails', async () => {
+    const previous = m.employees[EMP_ID];
+    m.EmployeeModel.findOneAndUpdate.mockImplementationOnce(() => { throw new Error('synthetic write failure'); });
+
+    const res = await call('PUT', `/${EMP_ID}`, edit({ password: 'new-password' }));
+
+    expect(res.status).toBe(500);
+    expect(m.EmployeeModel.findOneAndUpdate).toHaveBeenCalledOnce();
+    expect(m.employees[EMP_ID]).toBe(previous);
   });
 
   it('rejects making an employee their own manager', async () => {

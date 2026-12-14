@@ -35,6 +35,7 @@ const employeeSchema = new Schema(
     email: { type: String, required: true, trim: true, lowercase: true, maxlength: 254 },
     /** bcrypt hash. Never returned by the API (see employeeFromDoc). */
     passwordHash: { type: String, required: true, maxlength: 100 },
+    sessionVersion: { type: Number, default: 0, validate: Number.isSafeInteger, min: 0 },
     phone: { type: String, default: '', maxlength: 30 },
     department: { type: String, default: '', maxlength: 100 },
     designation: { type: String, default: '', maxlength: 100 },
@@ -63,6 +64,7 @@ export const employeeValidator = jsonSchema(['organisationId', 'employeeCode', '
   name: { bsonType: 'string', minLength: 1, maxLength: 100 },
   email: { bsonType: 'string', minLength: 3, maxLength: 254 },
   passwordHash: { bsonType: 'string', minLength: 20, maxLength: 100 },
+  sessionVersion: { bsonType: ['int', 'long', 'double'], minimum: 0, maximum: Number.MAX_SAFE_INTEGER, multipleOf: 1 },
   phone: js.string,
   department: js.string,
   designation: js.string,
@@ -88,6 +90,7 @@ export interface EmployeeLean {
   name: string;
   email: string;
   passwordHash?: string;
+  sessionVersion?: number;
   phone?: string;
   department?: string;
   designation?: string;
@@ -101,7 +104,7 @@ export interface EmployeeLean {
   joinDate: string;
 }
 
-/** Stored document → the Employee shape the frontend expects. Never includes the password hash. */
+/** Stored document → the Employee shape the frontend expects. Credentials and session state stay private. */
 export function employeeFromDoc(d: EmployeeLean): Employee {
   return {
     id: d._id,

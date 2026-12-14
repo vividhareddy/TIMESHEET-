@@ -180,9 +180,13 @@ employeesRouter.put('/:id', requireRole('admin'), async (req, res) => {
 
     const { password, ...fields } = input;
     const passwordHash = password ? await bcrypt.hash(password, BCRYPT_ROUNDS) : null;
+    // $inc initializes a missing legacy version to 1 and commits with the new hash.
+    const update = passwordHash
+      ? { $set: { ...fields, passwordHash }, $inc: { sessionVersion: 1 } }
+      : { $set: fields };
     const doc = await EmployeeModel.findOneAndUpdate(
       { organisationId: user.organisationId, _id: id },
-      { $set: { ...fields, ...(passwordHash ? { passwordHash } : {}) } },
+      update,
       { session, returnDocument: 'after', runValidators: true },
     ).select(EMPLOYEE_PUBLIC_FIELDS).lean<EmployeeLean>();
     return doc!;
