@@ -37,6 +37,12 @@ jobs:
         run: npm run build
 
       - name: Run unit tests (dates, timesheet rules, leave balances, allocation capacity)
+        env:
+          # Dummy values only — satisfy config.ts's startup validation so modules under test can load.
+          # No real database or secret is used: every Mongoose/mongo call in these tests is mocked.
+          MONGODB_URI: mongodb://127.0.0.1:27017
+          MONGODB_DB_NAME: timesheet_ci_test
+          JWT_SECRET: ci-test-only-secret-not-a-real-credential-00
         run: |
           mkdir -p test-results
           npx vitest run --reporter=default --reporter=junit --outputFile.junit=test-results/junit.xml
