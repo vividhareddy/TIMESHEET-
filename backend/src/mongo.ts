@@ -116,15 +116,21 @@ export async function getDbIdentity(): Promise<DbIdentity> {
 
 /**
  * Proves the connected user can write: inserts a document into a scratch collection, reads it back,
- * updates it and deletes it again, so nothing is left behind.
+ * updates it, reads it back again, and deletes it, so nothing is left behind. Verifies each step by
+ * re-reading with findOne rather than trusting findOneAndUpdate's return shape, which has changed
+ * across MongoDB driver major versions (wrapped in `{ value }` vs. returned directly).
  */
 export async function checkDatabaseWrite(): Promise<void> {
   const col = nativeDb().collection<{ _id: string; value: string; at: Date }>('connection_checks');
   const _id = `check-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   try {
     await col.insertOne({ _id, value: 'ok', at: new Date() });
-    const updated = await col.findOneAndUpdate({ _id }, { $set: { value: 'updated' } }, { returnDocument: 'after' });
-    if (updated?.value !== 'updated') throw new Error('Write check could not read back the document it wrote.');
+    const inserted = await col.findOne({ _id });
+    if (inserted?.value !== 'ok') throw new Error('Write check could not read back the document it inserted.');
+
+    await col.updateOne({ _id }, { $set: { value: 'updated' } });
+    const updated = await col.findOne({ _id });
+    if (updated?.value !== 'updated') throw new Error('Write check could not read back the document it updated.');
   } finally {
     await col.deleteOne({ _id }).catch(() => undefined);
   }

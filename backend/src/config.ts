@@ -1,8 +1,14 @@
 
 import dotenv from 'dotenv';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // Loaded here (not in server.ts) because ES module imports are evaluated before the importing file's body.
-dotenv.config({ quiet: true });
+// Resolved relative to this file (not process.cwd()), so backend/.env is found whether vitest/node is
+// invoked from the project root, from backend/, or anywhere else — compiled dist/config.js sits at the
+// same depth under backend/, so the relative path still lands on backend/.env either way.
+const envPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.env');
+dotenv.config({ path: envPath, quiet: true });
 
 const REQUIRED = ['MONGODB_URI', 'MONGODB_DB_NAME', 'JWT_SECRET'] as const;
 
@@ -80,7 +86,7 @@ export const config = {
   jwt: {
     secret: process.env.JWT_SECRET!,
     /** Lifetime of a normal sign-in token (jsonwebtoken / ms format, e.g. "8h"). */
-    expiresIn: process.env.JWT_EXPIRES_IN || '8h',
+    expiresIn: process.env.JWT_EXPIRES_IN || '1h',
     /** Lifetime when the user ticks "Remember me". */
     rememberExpiresIn: process.env.JWT_REMEMBER_EXPIRES_IN || '7d',
   },

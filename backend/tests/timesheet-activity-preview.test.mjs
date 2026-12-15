@@ -38,6 +38,21 @@ mock.module('../dist/models/timesheetNotificationRead.js', { namedExports: {
     updateOne: async ({ _id }, { $set: { read } }) => fixture.read.set(_id, read),
   },
 } });
+// No reminders are set up by any test in this file; an empty result keeps GET /notifications and
+// GET /timesheets/reminders from falling through to the real (unmocked, unconnected) Mongoose model,
+// which otherwise buffers the query until it times out. select()/sort() both return the same chainable
+// query (callers use either or both, in either order) so this works for every call site.
+const emptyReminderQuery = (result) => {
+  const query = { select: () => query, sort: () => query, lean: async () => result };
+  return query;
+};
+mock.module('../dist/models/timesheetReminder.js', { namedExports: {
+  TimesheetReminderModel: {
+    find: () => emptyReminderQuery([]),
+    findOne: () => emptyReminderQuery(null),
+    create: async (doc) => ({ ...doc, sentAt: new Date() }),
+  },
+} });
 const models = await import('../dist/models/timesheet.js');
 const data = await import('../dist/data.js');
 const projects = await import('../dist/models/project.js');
