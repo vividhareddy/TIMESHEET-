@@ -1,5 +1,5 @@
 /** Reference data, settings, employees, projects, allocations and calendars. */
-import type { Allocation, AppSettings, Employee, Holiday, LeaveType, OvertimePolicy, Project, ReferenceData, WorkCalendar } from '@/types';
+import type { Allocation, AppSettings, Employee, Holiday, LeaveType, OvertimePolicy, Project, ReferenceData, Role, WorkCalendar } from '@/types';
 import type { AllocationInput, CalendarInput, EmployeeInput, HolidayInput, LeaveBalanceAdjustInput, LeaveTypeInput, ProjectInput, WorkLocationInput } from '@/types/api';
 import { addDays, currentWeekStart, rangesOverlap, startOfWeek } from '@/utils/date';
 import { expectedWeekHours } from '@/utils/timesheet';
@@ -35,6 +35,12 @@ function referenceData(): ReferenceData {
 }
 
 // --------------------------------------------------------------- employees
+
+function employeeReadResponse(employee: Employee, role: Role | undefined) {
+  if (role === 'admin') return employee;
+  const { phone: _phone, joinDate: _joinDate, ...directoryEntry } = employee;
+  return directoryEntry;
+}
 
 function validateEmployee(body: EmployeeInput, id?: string): EmployeeInput {
   required(body as unknown as Record<string, unknown>, {
@@ -242,11 +248,11 @@ export const coreRoutes = [
   }, { roles: ['admin'] }),
 
   // ----------------------------------------------------------- employees
-  route('GET', '/employees', () => db().employees),
+  route('GET', '/employees', (req) => db().employees.map((employee) => employeeReadResponse(employee, req.user?.systemRole))),
   route('GET', '/employees/:id', (req) => {
     const e = db().employees.find((x) => x.id === req.params.id);
     if (!e) throw notFound('Employee');
-    return e;
+    return employeeReadResponse(e, req.user?.systemRole);
   }),
   route('POST', '/employees', (req) => {
     const emp: Employee = { ...validateEmployee(req.body), id: newId('emp') };

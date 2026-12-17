@@ -476,12 +476,16 @@ describe('GET /api/auth/me', () => {
     expect((await call('GET', '/me')).status).toBe(401);
   });
 
-  it('returns the signed-in user without the organisation id', async () => {
-    m.user = { ...publicUser(), organisationId: ORG_ID };
-    const res = await call('GET', '/me');
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual(publicUser());
-  });
+  it.each(['admin', 'manager', 'associate'])(
+    'preserves the signed-in %s profile, including phone and join date, without the organisation id',
+    async (systemRole) => {
+      const self = publicUser({ systemRole, phone: '+1 202-555-0147', joinDate: '2026-01-05' });
+      m.user = { ...self, organisationId: ORG_ID };
+      const res = await call('GET', '/me');
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual(self);
+    },
+  );
 });
 
 // ================================================================== logout

@@ -19,6 +19,8 @@ const NEW_ID = '00000000-0000-4000-8000-000000000099';
 const MISSING_ID = '00000000-0000-4000-8000-0000000000ff';
 const CAL_ID = '00000000-0000-4000-8000-0000000000c1';
 const CAL_DEFAULT = '00000000-0000-4000-8000-0000000000c2';
+const OTHER_ORG_EMP_ID = '00000000-0000-4000-8000-0000000000ee';
+const SYNTHETIC_PHONE = '+1 202-555-0147';
 
 const authUser = (id: string, systemRole: 'admin' | 'manager' | 'associate') =>
   ({ id, systemRole, organisationId: ORG, email: `${id}@acme.test`, name: id, status: 'active' });
@@ -28,10 +30,36 @@ const ASSOCIATE = authUser(EMP_ID, 'associate');
 
 const row = (over: Record<string, unknown> = {}) => ({
   _id: EMP_ID, organisationId: ORG, employeeCode: 'EMP0011', name: 'Asha Rao', email: 'asha@acme.test',
-  passwordHash: 'hashed:secret', phone: '', department: 'Engineering', designation: 'Engineer',
+  passwordHash: 'hashed:secret', sessionVersion: 3, phone: SYNTHETIC_PHONE, department: 'Engineering', designation: 'Engineer',
   workLocation: 'Bengaluru', country: 'IN', calendarId: CAL_DEFAULT, managerId: MANAGER_ID,
   systemRole: 'associate', status: 'active', weeklyCapacity: 40, joinDate: '2026-01-05', ...over,
 });
+
+const expectedEmployeeProfile = {
+  id: EMP_ID, employeeCode: 'EMP0011', name: 'Asha Rao', email: 'asha@acme.test', phone: SYNTHETIC_PHONE,
+  department: 'Engineering', designation: 'Engineer', workLocation: 'Bengaluru', country: 'IN',
+  calendarId: CAL_DEFAULT, managerId: MANAGER_ID, systemRole: 'associate', status: 'active',
+  weeklyCapacity: 40, joinDate: '2026-01-05',
+};
+const expectedManagerProfile = {
+  ...expectedEmployeeProfile, id: MANAGER_ID, employeeCode: 'EMP0003', systemRole: 'manager', managerId: null,
+};
+const expectedAdminProfile = {
+  ...expectedEmployeeProfile, id: ADMIN_ID, employeeCode: 'EMP0001', systemRole: 'admin', managerId: null,
+};
+const expectedDirectory = [expectedAdminProfile, expectedManagerProfile, expectedEmployeeProfile];
+
+function expectedReadProfile(profile: typeof expectedEmployeeProfile, role: string) {
+  if (role === 'admin') return profile;
+  const { phone: _phone, joinDate: _joinDate, ...remainingFields } = profile;
+  return remainingFields;
+}
+
+const directoryCallers = [
+  { role: 'admin', user: ADMIN },
+  { role: 'manager', user: MANAGER },
+  { role: 'associate', user: ASSOCIATE },
+];
 
 const validBody = (over: Record<string, unknown> = {}) => ({
   employeeCode: 'emp0099', name: '  Ravi Kumar ', email: ' Ravi@Acme.TEST ', phone: '+91 98765 43210',
@@ -184,8 +212,12 @@ beforeEach(() => {
     if (filter.systemRole === 'admin') return m.otherAdmin;
     throw new Error('lockDoc called with an unexpected filter');
   });
-  m.EmployeeModel.find.mockImplementation(() => query(Object.values(m.employees)));
-  m.EmployeeModel.findOne.mockImplementation((f: { _id: string }) => query(m.employees[f._id] ?? null));
+  m.EmployeeModel.find.mockImplementation((f: { organisationId: string }) =>
+    query(Object.values(m.employees).filter((employee) => employee.organisationId === f.organisationId)));
+  m.EmployeeModel.findOne.mockImplementation((f: { _id: string; organisationId: string }) => {
+    const employee = m.employees[f._id];
+    return query(employee?.organisationId === f.organisationId ? employee : null);
+  });
   m.EmployeeModel.exists.mockImplementation((f: { _id: string }) => query(m.managers.includes(f._id) ? { _id: f._id } : null));
   m.EmployeeModel.create.mockImplementation(async ([doc]: Array<Record<string, unknown>>) => [{ toObject: () => ({ _id: NEW_ID, ...doc }) }]);
   m.EmployeeModel.findOneAndUpdate.mockImplementation((f: { _id: string }, update: { $set: Record<string, unknown> }) =>
@@ -197,38 +229,61 @@ beforeEach(() => {
 
 // ======================================================================= GET
 
-describe('GET /api/employees', () => {
+describe('GET /api/employees — role-specific directory fields (F07)', () => {
   it('requires authentication', async () => {
     m.user = null;
     expect((await call('GET')).status).toBe(401);
+    expect(m.EmployeeModel.find).not.toHaveBeenCalled();
   });
 
-  it('lists the organisation directory for any role, without password hashes', async () => {
-    m.user = ASSOCIATE;
+  it.each(directoryCallers)('returns the exact directory fields allowed for $role', async ({ role, user }) => {
+    m.user = user;
     const res = await call('GET');
     expect(res.status).toBe(200);
-    expect(res.body).toHaveLength(3);
-    for (const e of res.body) expect(e).not.toHaveProperty('passwordHash');
-    expect(res.body[2]).toEqual({
-      id: EMP_ID, employeeCode: 'EMP0011', name: 'Asha Rao', email: 'asha@acme.test', phone: '', department: 'Engineering',
-      designation: 'Engineer', workLocation: 'Bengaluru', country: 'IN', calendarId: CAL_DEFAULT, managerId: MANAGER_ID,
-      systemRole: 'associate', status: 'active', weeklyCapacity: 40, joinDate: '2026-01-05',
-    });
+    expect(res.body).toEqual(expectedDirectory.map((profile) => expectedReadProfile(profile, role)));
     expect(m.EmployeeModel.find).toHaveBeenCalledWith({ organisationId: ORG });
     const q = m.EmployeeModel.find.mock.results[0]!.value;
     expect(q.select).toHaveBeenCalledWith('-passwordHash');
     expect(q.sort).toHaveBeenCalledWith({ name: 1 });
   });
+
+  it.each(directoryCallers)('keeps another organisation out of the list for $role', async ({ user }) => {
+    m.user = user;
+    m.employees[NEW_ID] = row({ _id: NEW_ID, status: 'inactive' });
+    m.employees[OTHER_ORG_EMP_ID] = row({ _id: OTHER_ORG_EMP_ID, organisationId: 'org-2' });
+    const res = await call('GET');
+    expect(res.status).toBe(200);
+    expect(res.body.map((employee: { id: string }) => employee.id)).toEqual([ADMIN_ID, MANAGER_ID, EMP_ID, NEW_ID]);
+    expect(m.EmployeeModel.find).toHaveBeenCalledWith({ organisationId: ORG });
+  });
 });
 
-describe('GET /api/employees/:id', () => {
-  it('returns one employee', async () => {
-    m.user = MANAGER;
-    const res = await call('GET', `/${EMP_ID}`);
+describe('GET /api/employees/:id — role-specific profile fields (F07)', () => {
+  it('requires authentication before looking up an employee', async () => {
+    m.user = null;
+    expect((await call('GET', `/${EMP_ID}`)).status).toBe(401);
+    expect(m.EmployeeModel.findOne).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { role: 'admin', user: ADMIN, expected: expectedEmployeeProfile },
+    { role: 'manager', user: MANAGER, expected: expectedEmployeeProfile },
+    { role: 'associate', user: ASSOCIATE, expected: expectedManagerProfile },
+  ])('returns the exact profile fields allowed for $role', async ({ role, user, expected }) => {
+    m.user = user;
+    const res = await call('GET', `/${expected.id}`);
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ id: EMP_ID, name: 'Asha Rao' });
-    expect(res.body).not.toHaveProperty('passwordHash');
-    expect(m.EmployeeModel.findOne).toHaveBeenCalledWith({ organisationId: ORG, _id: EMP_ID });
+    expect(res.body).toEqual(expectedReadProfile(expected, role));
+    expect(m.EmployeeModel.findOne).toHaveBeenCalledWith({ organisationId: ORG, _id: expected.id });
+  });
+
+  it.each(directoryCallers)('returns 404 for another organisation’s employee for $role', async ({ user }) => {
+    m.user = user;
+    m.employees[OTHER_ORG_EMP_ID] = row({ _id: OTHER_ORG_EMP_ID, organisationId: 'org-2' });
+    const res = await call('GET', `/${OTHER_ORG_EMP_ID}`);
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ message: 'Employee not found.' });
+    expect(m.EmployeeModel.findOne).toHaveBeenCalledWith({ organisationId: ORG, _id: OTHER_ORG_EMP_ID });
   });
 
   it('returns 404 for a malformed id without querying', async () => {

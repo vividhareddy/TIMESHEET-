@@ -6,7 +6,7 @@ import { currentUser, requireAuth, requireRole, type AuthUser } from '../auth.js
 import { EMAIL_RE, HttpError, assertId, assertValid, isISODate, isUuid, passwordProblem, str, uniqueViolation } from '../http.js';
 import { lockDoc } from '../data.js';
 import type { Country } from '../models/common.js';
-import { EMPLOYEE_PUBLIC_FIELDS, EmployeeModel, ROLES, employeeFromDoc, type EmployeeLean, type Role } from '../models/employee.js';
+import { EMPLOYEE_PUBLIC_FIELDS, EmployeeModel, ROLES, employeeFromDoc, restrictedEmployeeFromDoc, type EmployeeLean, type Role } from '../models/employee.js';
 import { Department, WorkLocation } from '../models/organisation.js';
 import { Calendar } from '../models/calendar.js';
 import { BCRYPT_ROUNDS } from './auth.js';
@@ -138,16 +138,20 @@ employeesRouter.use(requireAuth);
 
 /** GET /api/employees — the employee directory (needed to show names across the app). */
 employeesRouter.get('/', async (_req, res) => {
-  const docs = await EmployeeModel.find({ organisationId: currentUser(res).organisationId }).select(EMPLOYEE_PUBLIC_FIELDS).sort({ name: 1 }).lean<EmployeeLean[]>();
-  res.json(docs.map(employeeFromDoc));
+  const user = currentUser(res);
+  const docs = await EmployeeModel.find({ organisationId: user.organisationId }).select(EMPLOYEE_PUBLIC_FIELDS).sort({ name: 1 }).lean<EmployeeLean[]>();
+  const toResponse = user.systemRole === 'admin' ? employeeFromDoc : restrictedEmployeeFromDoc;
+  res.json(docs.map(toResponse));
 });
 
 /** GET /api/employees/:id */
 employeesRouter.get('/:id', async (req, res) => {
+  const user = currentUser(res);
   const id = assertId(req.params.id, 'Employee');
-  const doc = await EmployeeModel.findOne({ organisationId: currentUser(res).organisationId, _id: id }).select(EMPLOYEE_PUBLIC_FIELDS).lean<EmployeeLean>();
+  const doc = await EmployeeModel.findOne({ organisationId: user.organisationId, _id: id }).select(EMPLOYEE_PUBLIC_FIELDS).lean<EmployeeLean>();
   if (!doc) throw new HttpError(404, 'Employee not found.');
-  res.json(employeeFromDoc(doc));
+  const toResponse = user.systemRole === 'admin' ? employeeFromDoc : restrictedEmployeeFromDoc;
+  res.json(toResponse(doc));
 });
 
 /** POST /api/employees — admin creates an account (with a temporary password) and assigns its role. */

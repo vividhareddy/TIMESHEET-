@@ -124,3 +124,23 @@ export function employeeFromDoc(d: EmployeeLean): Employee {
     joinDate: d.joinDate,
   };
 }
+
+/** Employee directory fields available to non-administrators. */
+export function restrictedEmployeeFromDoc(doc: EmployeeLean): Omit<Employee, 'phone' | 'joinDate'> {
+  const employee = employeeFromDoc(doc);
+  return {
+    id: employee.id,
+    employeeCode: employee.employeeCode,
+    name: employee.name,
+    email: employee.email,
+    department: employee.department,
+    designation: employee.designation,
+    workLocation: employee.workLocation,
+    country: employee.country,
+    calendarId: employee.calendarId,
+    managerId: employee.managerId,
+    systemRole: employee.systemRole,
+    status: employee.status,
+    weeklyCapacity: employee.weeklyCapacity,
+  };
+}
