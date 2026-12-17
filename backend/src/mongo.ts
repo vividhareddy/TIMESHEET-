@@ -40,6 +40,11 @@ function nativeDb() {
   return db;
 }
 
+/** Checks whether the existing MongoDB connection can respond. */
+export async function pingDatabase(): Promise<void> {
+  const db = nativeDb();
+  await db.command({ ping: 1 }, { timeoutMS: 2_000 });
+}
 /**
  * Runs fn in a multi-document transaction (Atlas clusters are replica sets, so these are supported).
  * Transient conflicts between concurrent transactions are retried automatically; any error thrown

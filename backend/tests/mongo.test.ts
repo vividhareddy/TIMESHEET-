@@ -8,9 +8,18 @@ import {
   describeMongoError,
   disconnectMongo,
   getDbIdentity,
+  isDbUnavailable,
   isMongoConnected,
+  pingDatabase,
+  uniqueViolation,
   withTransaction,
 } from '../src/mongo.js';
+
+vi.mock('../src/config.js', () => ({
+  config: {
+    mongo: { uri: 'mongodb://127.0.0.1:1/f11_test', dbName: 'f11_test', maxPoolSize: 5 },
+  },
+}));
 
 const originalDb = mongoose.connection.db;
 const originalReadyState = mongoose.connection.readyState;
@@ -280,6 +289,82 @@ describe('withTransaction', () => {
   it('propagates a failure from mongoose.startSession without trying to end a session', async () => {
     vi.spyOn(mongoose, 'startSession').mockRejectedValue(new Error('could not start session'));
     await expect(withTransaction(vi.fn())).rejects.toThrow('could not start session');
+  });
+});
+
+describe('pingDatabase (F11)', () => {
+  function mockConnection(readyState: number, hasHandle = true) {
+    const collection = makeFakeCollection();
+    const db = makeFakeDb();
+    db.command.mockResolvedValue({ ok: 1 });
+    db.collection.mockReturnValue(collection);
+    setDb(hasHandle ? db : undefined);
+    setReadyState(readyState);
+    const connect = vi.spyOn(mongoose, 'connect').mockRejectedValue(new Error('Unexpected connection attempt'));
+    return { db, collection, connect };
+  }
+
+  it('pings the existing connection with a two-second timeout and performs no collection operations', async () => {
+    const { db, collection, connect } = mockConnection(1);
+
+    await expect(pingDatabase()).resolves.toBeUndefined();
+
+    expect(db.command).toHaveBeenCalledExactlyOnceWith({ ping: 1 }, { timeoutMS: 2_000 });
+    expect(connect).not.toHaveBeenCalled();
+    expect(db.collection).not.toHaveBeenCalled();
+    expect(collection.insertOne).not.toHaveBeenCalled();
+    expect(collection.findOne).not.toHaveBeenCalled();
+    expect(collection.updateOne).not.toHaveBeenCalled();
+    expect(collection.deleteOne).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { state: 'disconnected with a stale handle', readyState: 0, hasHandle: true },
+    { state: 'connected without a database handle', readyState: 1, hasHandle: false },
+  ])('rejects when $state without issuing a command or reconnecting', async ({ readyState, hasHandle }) => {
+    const { db, connect } = mockConnection(readyState, hasHandle);
+
+    await expect(pingDatabase()).rejects.toMatchObject({ name: 'MongoNotConnectedError', message: NOT_CONNECTED_MESSAGE });
+    expect(db.command).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['command failure', new Error('Synthetic ping command failure')],
+    ['timeout', Object.assign(new Error('Synthetic ping timeout'), { name: 'MongoOperationTimeoutError' })],
+  ])('propagates the original %s without reconnecting', async (_scenario, error) => {
+    const { db, connect } = mockConnection(1);
+    db.command.mockRejectedValue(error);
+
+    await expect(pingDatabase()).rejects.toBe(error);
+    expect(db.command).toHaveBeenCalledExactlyOnceWith({ ping: 1 }, { timeoutMS: 2_000 });
+    expect(connect).not.toHaveBeenCalled();
+    expect(db.collection).not.toHaveBeenCalled();
+  });
+});
+
+describe('isDbUnavailable', () => {
+  it.each([
+    { error: { name: 'MongoNetworkError' }, expected: true },
+    { error: { code: 18 }, expected: true },
+    { error: { code: 8000 }, expected: true },
+    { error: { message: 'connect ECONNREFUSED' }, expected: true },
+    { error: new Error('Synthetic validation failure'), expected: false },
+    { error: null, expected: false },
+  ])('classifies $error as unavailable: $expected', ({ error, expected }) => {
+    expect(isDbUnavailable(error)).toBe(expected);
+  });
+});
+
+describe('uniqueViolation', () => {
+  it.each([
+    { error: { code: 11000, message: 'index: synthetic_unique dup key' }, expected: 'synthetic_unique' },
+    { error: { code: 11000, keyPattern: { organisationId: 1, email: 1 } }, expected: 'organisationId_email' },
+    { error: { code: 11000 }, expected: '' },
+    { error: { code: 121 }, expected: null },
+    { error: null, expected: null },
+  ])('identifies the duplicate-key index for $error', ({ error, expected }) => {
+    expect(uniqueViolation(error)).toBe(expected);
   });
 });
 

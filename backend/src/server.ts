@@ -5,7 +5,15 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { checkDatabaseConnection, checkDatabaseWrite, connectMongo, describeMongoError, disconnectMongo, getDbIdentity, isDbUnavailable, isMongoConnected } from './mongo.js';
+import {
+  checkDatabaseConnection,
+  connectMongo,
+  describeMongoError,
+  disconnectMongo,
+  isDbUnavailable,
+  isMongoConnected,
+  pingDatabase,
+} from './mongo.js';
 import { markActivitySchemaVerified } from './lib/activityRollout.js';
 import { HttpError } from './http.js';
 import { ensureMongoSchema, verifyActivityValidators } from './mongoSchema.js';
@@ -39,17 +47,14 @@ app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'timesheet-api', timestamp: new Date().toISOString() });
 });
 
-/** Database connectivity check: pings MongoDB, reads the database name and verifies write access (nothing is left behind). */
+/** Checks whether the existing MongoDB connection can respond. */
 app.get('/api/db-test', async (_req: Request, res: Response) => {
   try {
-    if (!isMongoConnected()) await startDatabase(true);
-    const { database, user } = await getDbIdentity();
-    await checkDatabaseWrite();
-    res.json({ status: 'connected', engine: 'mongodb', database, user, read: 'ok', write: 'ok' });
-  } catch (err) {
-    const message = describeMongoError(err);
-    console.error(`[db] /api/db-test failed: ${message}`);
-    res.status(503).json({ status: 'error', message });
+    await pingDatabase();
+    res.status(200).json({ status: 'available' });
+  } catch {
+    console.warn('[db] /api/db-test availability check failed.');
+    res.status(503).json({ status: 'unavailable' });
   }
 });
 
